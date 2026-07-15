@@ -1,9 +1,7 @@
-export type Coordinates = {
-  longitude: number;
-  latitude: number;
-};
-
+export type Coordinates = { longitude: number; latitude: number };
+export type NavigationLanguage = "ru" | "en" | "hy";
 export type TravelMode = "driving" | "walking" | "cycling";
+export type LayoutMode = "mobile" | "tablet" | "desktop";
 
 export type NavigationStatus =
   | "idle"
@@ -45,6 +43,7 @@ export type NavigationStep = {
   name?: string;
   segmentStartIndex: number;
   segmentEndIndex: number;
+  distanceFromRouteStart?: number;
 };
 
 export type NavigationRoute = {
@@ -67,6 +66,7 @@ export type RouteProgress = {
   snappedLocation: Coordinates;
   traveledGeometry: GeoJSON.LineString;
   remainingGeometry: GeoJSON.LineString;
+  rollbackConfirmations?: number;
 };
 
 export type RouteWaypoint = {
@@ -81,17 +81,16 @@ export type NavigationErrorCode =
   | "location-denied"
   | "location-timeout"
   | "location-unavailable"
+  | "orientation-denied"
   | "weak-gps"
   | "insecure-context"
   | "no-location"
+  | "missing-token"
   | "route-not-found"
   | "network"
   | "navigation-unavailable";
 
-export type NavigationError = {
-  code: NavigationErrorCode;
-  message: string;
-};
+export type NavigationError = { code: NavigationErrorCode; message: string };
 
 export type NavigationState = {
   status: NavigationStatus;
@@ -100,12 +99,14 @@ export type NavigationState = {
   origin: RouteWaypoint | null;
   waypoints: RouteWaypoint[];
   travelMode: TravelMode;
+  rawLocation: UserLocation | null;
   userLocation: UserLocation | null;
   stableHeading: number | null;
   routes: NavigationRoute[];
   selectedRouteIndex: number;
   progress: RouteProgress | null;
   error: NavigationError | null;
+  transientMessage: string | null;
   isGpsWeak: boolean;
   sessionId: number;
   requestId: number;
@@ -121,9 +122,35 @@ export type BuildRouteInput = {
   waypoints?: Coordinates[];
   accessToken: string;
   signal?: AbortSignal;
+  language?: NavigationLanguage;
 };
 
 export type LocationUpdateResult = {
+  rawLocation: UserLocation;
   location: UserLocation | null;
-  rejectedReason: "weak-gps" | "unrealistic-jump" | null;
+  rejectedReason: "weak-gps" | "unrealistic-jump" | "stationary-jitter" | null;
+  intervalMs: number;
+};
+
+export type NavigationViewport = {
+  width: number;
+  height: number;
+  topInset: number;
+  rightInset: number;
+  bottomInset: number;
+  leftInset: number;
+  layoutMode: LayoutMode;
+};
+
+export type NavigationDebugSnapshot = {
+  rawLocation: UserLocation | null;
+  displayLocation: UserLocation | null;
+  snappedLocation: Coordinates | null;
+  deviceHeading: number | null;
+  distanceFromRoute: number | null;
+  routeProgress: number | null;
+  stepIndex: number;
+  cameraMode: CameraMode;
+  viewport: NavigationViewport;
+  lastGpsInterval: number;
 };

@@ -1,1720 +1,679 @@
 "use client";
-
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type mapboxgl from "mapbox-gl";
+import { MapCanvas } from "./map/MapCanvas";
+import type { MapPlace, PlaceCategory } from "./map/mapTypes";
+import { SOURCE_IDS } from "./map/MapLayers";
+import { ActiveNavigation, RoutePlanner } from "./navigation/components/NavigationPanels";
+import { NavigationDebugPanel } from "./navigation/components/NavigationDebugPanel";
+import { useResponsiveMapInsets } from "./navigation/hooks/useResponsiveMapInsets";
 import { CameraController } from "./navigation/cameraController";
-import { ARRIVAL_CONFIRMATIONS, MAX_WAYPOINTS, NAVIGATION_ERRORS, OFF_ROUTE_CONFIRMATIONS, TRAVEL_MODE_LABELS } from "./navigation/constants";
+import { ARRIVAL_CONFIRMATIONS, MAX_WAYPOINTS, NAVIGATION_ERRORS, OFF_ROUTE_CONFIRMATIONS, UI_PROGRESS_INTERVAL_BY_MODE } from "./navigation/constants";
 import { buildRoute } from "./navigation/directionsService";
+import { DeviceHeadingService } from "./navigation/deviceHeading";
 import { GeolocationService } from "./navigation/geolocationService";
-import {
-  destinationFeatureCollection,
-  emptyFeatureCollection,
-  routeFeatureCollection,
-  userLocationFeatureCollection,
-} from "./navigation/navigationMapData";
+import { LocationInterpolator } from "./navigation/locationInterpolator";
+import { destinationFeatureCollection, routeFeatureCollection, userLocationFeatureCollection } from "./navigation/navigationMapData";
 import { initialNavigationState, navigationReducer, selectedRoute } from "./navigation/navigationStore";
-import { formatDistance, formatDuration, formatEta, fromLngLat, toLngLat } from "./navigation/navigationUtils";
-import { isArrived, calculateRouteProgress, isOffRoute } from "./navigation/routeProgress";
+import { fromLngLat, toLngLat } from "./navigation/navigationUtils";
+import { calculateRouteProgress, isArrived, smoothRemainingDuration, updateOffRouteCount } from "./navigation/routeProgress";
 import { shouldReroute } from "./navigation/rerouteService";
-import type { NavigationDestination, RouteWaypoint, TravelMode, UserLocation as NavigationUserLocation } from "./navigation/types";
+import { distanceMeters } from "./navigation/routeGeometry";
+import { detectCapabilityProfile } from "./navigation/capabilityProfile";
+import type { NavigationDebugSnapshot, NavigationDestination, NavigationRoute, NavigationState, NavigationStatus, RouteWaypoint, TravelMode, UserLocation } from "./navigation/types";
+import { categoryLabel, LANGUAGE_STORAGE_KEY, readLanguage, t } from "./i18n";
+import type { Language } from "./i18n";
+import { trackAnalytics } from "./analytics";
 
-type PlaceCategory = "buy" | "stamp" | "sticker";
+export type PlacePhoto = { url: string; label: string };
+export type PlaceTranslation = { title?: string; region?: string; description?: string; address?: string; hours?: string; bestTime?: string; routeDescription?: string; nearby?: string; atmosphere?: string; timeToSpend?: string; whenVisit?: string; howToGet?: string; price?: string; accessibility?: string; seoTitle?: string; seoDescription?: string };
+export type Place = MapPlace & { slug?: string; published?: boolean; imageUrl?: string; photos?: PlacePhoto[]; videoUrl?: string; address?: string; hours?: string; bestTime?: string; routeDescription?: string; nearby?: string; atmosphere?: string; timeToSpend?: string; whenVisit?: string; howToGet?: string; price?: string; accessibility?: string; website?: string; phone?: string; translations?: Partial<Record<Language, PlaceTranslation>>; createdAt?: string; updatedAt?: string };
+type OriginSuggestion = { id: string; title: string; subtitle: string; coordinates: { longitude: number; latitude: number } };
+type StoredLocation = { coordinates: [number, number]; timestamp: number };
 
-type PlacePhoto = {
-  url: string;
-  label: string;
-};
-
-type Place = {
-  id: number;
-  title: string;
-  region: string;
-  category: PlaceCategory;
-  coordinates: [number, number];
-  description: string;
-  badge: string;
-  imageUrl?: string;
-  photos?: PlacePhoto[];
-  address?: string;
-  hours?: string;
-  bestTime?: string;
-};
-
-type StoredLocation = {
-  coordinates: [number, number];
-  timestamp: number;
-};
-
-const DEFAULT_MAP_CENTER: [number, number] = [44.95, 40.18];
-const DEFAULT_MAP_ZOOM = 6.7;
-const USER_MAP_ZOOM = 8.2;
-const STORED_LOCATION_KEY = "passport-user-location";
-const travelModeIconClass: Record<TravelMode, string> = {
-  driving: "car",
-  walking: "walking",
-  cycling: "bike",
-};
-
-const categoryLabels: Record<PlaceCategory, string> = {
-  buy: "Где купить",
-  stamp: "Где поставить печать",
-  sticker: "Места на наклейках",
-};
-
-function placeNavigationType(place: Place): NavigationDestination["type"] {
-  if (place.category === "buy") return "passport-sale";
-  if (place.category === "stamp") return "stamp";
-  return "place";
-}
-
-function placeToDestination(place: Place): NavigationDestination {
-  const [longitude, latitude] = place.coordinates;
-  return {
-    id: String(place.id),
-    title: place.title,
-    coordinates: { longitude, latitude },
-    type: placeNavigationType(place),
-    address: place.address || `${place.title}, ${place.region}, Armenia`,
-  };
-}
-
-function destinationToWaypoint(destination: NavigationDestination): RouteWaypoint {
-  return {
-    id: destination.id,
-    title: destination.title,
-    coordinates: destination.coordinates,
-    type: "destination",
-  };
-}
-
-const places: Place[] = [
-  {
-    id: 1,
-    title: "Cascade Complex",
-    region: "Yerevan",
-    category: "sticker",
-    coordinates: [44.5151, 40.1904],
-    description: "Один из самых узнаваемых видов Еревана, музей под открытым небом и вечерняя точка для прогулки.",
-    badge: "YVN",
-  },
-  {
-    id: 2,
-    title: "Republic Square",
-    region: "Yerevan",
-    category: "buy",
-    coordinates: [44.5126, 40.1772],
-    description: "Центральная площадь столицы и удобная стартовая точка маршрута по городу.",
-    badge: "18",
-    photos: [
-      {
-        url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQC3nz18J1tWYKq2r7ubqLmCdamctUodgcLcPj0cKryfA&s=10",
-        label: "Republic Square vibes",
-      },
-      {
-        url: "https://cdn.create.vista.com/api/media/small/246870638/stock-photo-light-show-national-art-gallery-armenia-museum-history-yerevan",
-        label: "Evening fountains",
-      },
-      {
-        url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTkimhcEDd7-YVvII0FID7WY5DS5VjdxQt1lZgR2tjayTx-O5TaVdkS7fVz&s=10",
-        label: "Pink stone mood",
-      },
-    ],
-  },
-  {
-    id: 3,
-    title: "Matenadaran",
-    region: "Yerevan",
-    category: "stamp",
-    coordinates: [44.5206, 40.1921],
-    description: "Институт древних рукописей и одна из главных культурных остановок армянского паспорта.",
-    badge: "3",
-  },
-  {
-    id: 4,
-    title: "Garni Temple",
-    region: "Kotayk",
-    category: "sticker",
-    coordinates: [44.7296, 40.1123],
-    description: "Античный храм с видом на ущелье Азат и базальтовые скалы.",
-    badge: "4",
-  },
-  {
-    id: 5,
-    title: "Geghard Monastery",
-    region: "Kotayk",
-    category: "stamp",
-    coordinates: [44.8186, 40.1406],
-    description: "Скальный монастырь ЮНЕСКО, одно из самых сильных мест рядом с Ереваном.",
-    badge: "5",
-  },
-  {
-    id: 6,
-    title: "Lake Sevan",
-    region: "Gegharkunik",
-    category: "sticker",
-    coordinates: [44.9539, 40.5642],
-    description: "Высокогорное озеро, монастырь Севанаванк и панорамные точки вдоль берега.",
-    badge: "9",
-  },
-  {
-    id: 7,
-    title: "Dilijan Old Town",
-    region: "Tavush",
-    category: "buy",
-    coordinates: [44.8637, 40.741],
-    description: "Зеленый город с мастерскими, деревянными балконами и спокойным северным настроением.",
-    badge: "6",
-  },
-  {
-    id: 8,
-    title: "Haghartsin Monastery",
-    region: "Tavush",
-    category: "stamp",
-    coordinates: [44.8902, 40.8026],
-    description: "Лесной монастырский комплекс недалеко от Дилижана.",
-    badge: "2",
-  },
-  {
-    id: 9,
-    title: "Gyumri Vardanants Square",
-    region: "Shirak",
-    category: "buy",
-    coordinates: [43.8472, 40.7856],
-    description: "Исторический центр Гюмри с черным туфом, музеями и ремесленными лавками.",
-    badge: "11",
-  },
-  {
-    id: 10,
-    title: "Marmashen Monastery",
-    region: "Shirak",
-    category: "sticker",
-    coordinates: [43.7558, 40.842],
-    description: "Монастырь X века на берегу Ахуряна, близко к Гюмри.",
-    badge: "3",
-  },
-  {
-    id: 11,
-    title: "Amberd Fortress",
-    region: "Aragatsotn",
-    category: "sticker",
-    coordinates: [44.226, 40.3898],
-    description: "Средневековая крепость на склонах Арагаца с видом на горные плато.",
-    badge: "4",
-  },
-  {
-    id: 12,
-    title: "Khor Virap",
-    region: "Ararat",
-    category: "stamp",
-    coordinates: [44.5765, 39.878],
-    description: "Классический вид на Арарат и одна из главных святынь Армении.",
-    badge: "5",
-  },
-  {
-    id: 13,
-    title: "Areni Wine Village",
-    region: "Vayots Dzor",
-    category: "buy",
-    coordinates: [45.1793, 39.7182],
-    description: "Винный маршрут, пещера Арени-1 и дегустации локальных сортов.",
-    badge: "6",
-  },
-  {
-    id: 14,
-    title: "Noravank Monastery",
-    region: "Vayots Dzor",
-    category: "sticker",
-    coordinates: [45.2333, 39.6847],
-    description: "Красные скалы, узкое ущелье и один из самых фотогеничных монастырей страны.",
-    badge: "7",
-  },
-  {
-    id: 15,
-    title: "Tatev Monastery",
-    region: "Syunik",
-    category: "stamp",
-    coordinates: [46.2497, 39.3793],
-    description: "Монастырь над Воротанским ущельем и канатная дорога Wings of Tatev.",
-    badge: "16",
-  },
-  {
-    id: 16,
-    title: "Khndzoresk Swinging Bridge",
-    region: "Syunik",
-    category: "sticker",
-    coordinates: [46.4335, 39.5041],
-    description: "Пещерное поселение и подвесной мост среди скал.",
-    badge: "2",
-  },
-  {
-    id: 17,
-    title: "Jermuk Waterfall",
-    region: "Vayots Dzor",
-    category: "stamp",
-    coordinates: [45.6723, 39.8416],
-    description: "Курортный город, минеральная вода и водопад в ущелье.",
-    badge: "3",
-  },
-  {
-    id: 18,
-    title: "Etchmiadzin Cathedral",
-    region: "Armavir",
-    category: "stamp",
-    coordinates: [44.2911, 40.1618],
-    description: "Духовный центр Армянской Апостольской церкви и объект ЮНЕСКО.",
-    badge: "8",
-  },
-  {
-    id: 19,
-    title: "Sardarapat Memorial",
-    region: "Armavir",
-    category: "sticker",
-    coordinates: [44.0095, 40.0896],
-    description: "Мемориальный комплекс и музей армянской этнографии.",
-    badge: "3",
-  },
-  {
-    id: 20,
-    title: "Vanadzor City Center",
-    region: "Lori",
-    category: "buy",
-    coordinates: [44.4939, 40.8128],
-    description: "Северный городской узел между Дилижаном, Лори и грузинским направлением.",
-    badge: "5",
-  },
-  {
-    id: 21,
-    title: "Sanahin Monastery",
-    region: "Lori",
-    category: "stamp",
-    coordinates: [44.7092, 41.0874],
-    description: "Средневековый монастырский комплекс ЮНЕСКО рядом с Алаверди.",
-    badge: "4",
-  },
-  {
-    id: 22,
-    title: "Haghpat Monastery",
-    region: "Lori",
-    category: "sticker",
-    coordinates: [44.7111, 41.0937],
-    description: "Монастырь на плато с видом на ущелье Дебеда.",
-    badge: "2",
-  },
+const STORAGE_KEY = "passport-user-location";
+const TRAVEL_MODE_STORAGE_KEY = "passport-travel-mode";
+const FAVORITES_STORAGE_KEY = "passport-favorite-places";
+export const PLACES_UPDATED_EVENT = "passport:places-updated";
+const PLACE_PANEL_ANIMATION_MS = 320;
+const USER_SOURCE_MIN_INTERVAL_MS = 48;
+export const defaultPlaces: Place[] = [
+  { id: 1, title: "Cascade Complex", region: "Yerevan", category: "sticker", coordinates: [44.5151, 40.1904], description: "Один из самых узнаваемых видов Еревана, музей под открытым небом и вечерняя точка для прогулки.", badge: "YVN" },
+  { id: 2, title: "Republic Square", region: "Yerevan", category: "buy", coordinates: [44.5126, 40.1772], description: "Центральная площадь столицы и удобная стартовая точка маршрута по городу.", badge: "18", photos: [
+    { url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQC3nz18J1tWYKq2r7ubqLmCdamctUodgcLcPj0cKryfA&s=10", label: "Republic Square vibes" },
+    { url: "https://cdn.create.vista.com/api/media/small/246870638/stock-photo-light-show-national-art-gallery-armenia-museum-history-yerevan", label: "Evening fountains" },
+    { url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTkimhcEDd7-YVvII0FID7WY5DS5VjdxQt1lZgR2tjayTx-O5TaVdkS7fVz&s=10", label: "Pink stone mood" },
+  ] },
+  { id: 3, title: "Matenadaran", region: "Yerevan", category: "stamp", coordinates: [44.5206, 40.1921], description: "Институт древних рукописей и одна из главных культурных остановок армянского паспорта", badge: "3", photos: [
+    { url: "https://matenadaran.am/wp-content/uploads/2020/09/Building.jpg", label: "Republic Square vibes" },
+    { url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSbMHPbRvNrSVamJgpqPNez9oQSIgAriggNd8OhP8B9PG269hXgEZIyhJu4&s=10", label: "Evening fountains" },
+    { url: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRybzTQjKWbqUVXw8r_OSRhg65oVlpNFeVL3hQrTjTTRQf3nhnZiHxvUYLv&s=10", label: "Pink stone mood" },
+  ] },
+  { id: 4, title: "Garni Temple", region: "Kotayk", category: "sticker", coordinates: [44.7296, 40.1123], description: "Античный храм с видом на ущелье Азат и базальтовые скалы.", badge: "4" },
+  { id: 5, title: "Geghard Monastery", region: "Kotayk", category: "stamp", coordinates: [44.8186, 40.1406], description: "Скальный монастырь ЮНЕСКО, одно из самых сильных мест рядом с Ереваном.", badge: "5" },
+  { id: 6, title: "Lake Sevan", region: "Gegharkunik", category: "sticker", coordinates: [44.9539, 40.5642], description: "Высокогорное озеро, монастырь Севанаванк и панорамные точки вдоль берега.", badge: "9" },
+  { id: 7, title: "Dilijan Old Town", region: "Tavush", category: "buy", coordinates: [44.8637, 40.741], description: "Зеленый город с мастерскими, деревянными балконами и спокойным северным настроением.", badge: "6" },
+  { id: 8, title: "Haghartsin Monastery", region: "Tavush", category: "stamp", coordinates: [44.8902, 40.8026], description: "Лесной монастырский комплекс недалеко от Дилижана.", badge: "2" },
+  { id: 9, title: "Gyumri Vardanants Square", region: "Shirak", category: "buy", coordinates: [43.8472, 40.7856], description: "Исторический центр Гюмри с черным туфом, музеями и ремесленными лавками.", badge: "11" },
+  { id: 10, title: "Marmashen Monastery", region: "Shirak", category: "sticker", coordinates: [43.7558, 40.842], description: "Монастырь X века на берегу Ахуряна, близко к Гюмри.", badge: "3" },
+  { id: 11, title: "Amberd Fortress", region: "Aragatsotn", category: "sticker", coordinates: [44.226, 40.3898], description: "Средневековая крепость на склонах Арагаца с видом на горные плато.", badge: "4" },
+  { id: 12, title: "Khor Virap", region: "Ararat", category: "stamp", coordinates: [44.5765, 39.878], description: "Классический вид на Арарат и одна из главных святынь Армении.", badge: "5" },
+  { id: 13, title: "Areni Wine Village", region: "Vayots Dzor", category: "buy", coordinates: [45.1793, 39.7182], description: "Винный маршрут, пещера Арени-1 и дегустации локальных сортов.", badge: "6" },
+  { id: 14, title: "Noravank Monastery", region: "Vayots Dzor", category: "sticker", coordinates: [45.2333, 39.6847], description: "Красные скалы, узкое ущелье и один из самых фотогеничных монастырей страны.", badge: "7" },
+  { id: 15, title: "Tatev Monastery", region: "Syunik", category: "stamp", coordinates: [46.2497, 39.3793], description: "Монастырь над Воротанским ущельем и канатная дорога Wings of Tatev.", badge: "16" },
+  { id: 16, title: "Khndzoresk Swinging Bridge", region: "Syunik", category: "sticker", coordinates: [46.4335, 39.5041], description: "Пещерное поселение и подвесной мост среди скал.", badge: "2" },
+  { id: 17, title: "Jermuk Waterfall", region: "Vayots Dzor", category: "stamp", coordinates: [45.6723, 39.8416], description: "Курортный город, минеральная вода и водопад в ущелье.", badge: "3" },
+  { id: 18, title: "Etchmiadzin Cathedral", region: "Armavir", category: "stamp", coordinates: [44.2911, 40.1618], description: "Духовный центр Армянской Апостольской церкви и объект ЮНЕСКО.", badge: "8" },
+  { id: 19, title: "Sardarapat Memorial", region: "Armavir", category: "sticker", coordinates: [44.0095, 40.0896], description: "Мемориальный комплекс и музей армянской этнографии.", badge: "3" },
+  { id: 20, title: "Vanadzor City Center", region: "Lori", category: "buy", coordinates: [44.4939, 40.8128], description: "Северный городской узел между Дилижаном, Лори и грузинским направлением.", badge: "5" },
+  { id: 21, title: "Sanahin Monastery", region: "Lori", category: "stamp", coordinates: [44.7092, 41.0874], description: "Средневековый монастырский комплекс ЮНЕСКО рядом с Алаверди.", badge: "4" },
+  { id: 22, title: "Haghpat Monastery", region: "Lori", category: "sticker", coordinates: [44.7111, 41.0937], description: "Монастырь на плато с видом на ущелье Дебеда.", badge: "2" },
 ];
 
-declare global {
-  interface Window {
-    mapboxgl?: {
-      accessToken: string;
-      Map: new (options: Record<string, unknown>) => MapboxMap;
-      NavigationControl: new (options: Record<string, unknown>) => unknown;
-      AttributionControl: new (options: Record<string, unknown>) => unknown;
-    };
-  }
-}
-
-type MapboxGeoJsonSource = {
-  setData(data: GeoJSON.FeatureCollection): void;
-  getClusterExpansionZoom?(clusterId: number, callback: (error: Error | null, zoom: number) => void): void;
-};
-
-type OriginSuggestion = {
-  id: string;
-  title: string;
-  subtitle: string;
-  coordinates: {
-    longitude: number;
-    latitude: number;
-  };
-};
-
-type MapboxFeature = {
-  properties: Record<string, unknown>;
-  geometry: {
-    type: string;
-    coordinates: [number, number];
-  };
-};
-
-type MapboxLayerClickEvent = {
-  point: unknown;
-  features: MapboxFeature[];
-};
-
-type MapboxMapEvent = {
-  point: unknown;
-  lngLat?: {
-    lng: number;
-    lat: number;
-  };
-};
-
-type MapboxMap = {
-  addControl(control: unknown, position?: string): void;
-  addImage(id: string, imageData: ImageData, options?: Record<string, unknown>): void;
-  addLayer(layer: Record<string, unknown>, beforeId?: string): void;
-  addSource(id: string, source: Record<string, unknown>): void;
-  easeTo(options: Record<string, unknown>): void;
-  fitBounds(bounds: [[number, number], [number, number]], options: Record<string, unknown>): void;
-  getBearing(): number;
-  getCanvas(): HTMLCanvasElement;
-  getSource(id: string): MapboxGeoJsonSource | undefined;
-  getZoom(): number;
-  hasImage(id: string): boolean;
-  on(eventName: string, callback: (event: MapboxMapEvent) => void): void;
-  on(eventName: string, layerId: string, callback: (event: MapboxLayerClickEvent) => void): void;
-  queryRenderedFeatures(point: unknown, options: Record<string, unknown>): MapboxFeature[];
-  remove(): void;
-  setFog(options: Record<string, unknown>): void;
-};
-
-function loadMapboxAssets() {
-  return new Promise<void>((resolve, reject) => {
-    if (window.mapboxgl) {
-      resolve();
-      return;
-    }
-
-    if (!document.querySelector("link[data-mapbox-gl]")) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css";
-      link.dataset.mapboxGl = "true";
-      document.head.appendChild(link);
-    }
-
-    const existingScript = document.querySelector<HTMLScriptElement>("script[data-mapbox-gl]");
-    if (existingScript) {
-      existingScript.addEventListener("load", () => resolve(), { once: true });
-      existingScript.addEventListener("error", reject, { once: true });
-      return;
-    }
-
-    const script = document.createElement("script");
-    script.src = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js";
-    script.async = true;
-    script.dataset.mapboxGl = "true";
-    script.onload = () => resolve();
-    script.onerror = reject;
-    document.body.appendChild(script);
-  });
-}
-
-function toGeoJson(visiblePlaces: Place[]) {
-  return {
-    type: "FeatureCollection",
-    features: visiblePlaces.map((place) => ({
-      type: "Feature",
-      properties: {
-        id: place.id,
-        title: place.title,
-        region: place.region,
-        category: place.category,
-        description: place.description,
-        badge: place.badge,
-      },
-      geometry: {
-        type: "Point",
-        coordinates: place.coordinates,
-      },
-    })),
-  };
+function destination(place: Place): NavigationDestination {
+  return { id: String(place.id), title: place.title, coordinates: fromLngLat(place.coordinates), type: place.category === "buy" ? "passport-sale" : place.category === "stamp" ? "stamp" : "place", address: place.address || `${place.title}, ${place.region}, Armenia` };
 }
 
 function readStoredLocation(): StoredLocation | null {
   try {
-    const raw = window.localStorage.getItem(STORED_LOCATION_KEY);
-    if (!raw) return null;
-
-    const parsed = JSON.parse(raw) as StoredLocation;
-    const [lng, lat] = parsed.coordinates || [];
-    const hasValidCoordinates =
-      Number.isFinite(lng) && Number.isFinite(lat) && lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90;
-    const isFresh = Number.isFinite(parsed.timestamp) && Date.now() - parsed.timestamp < 1000 * 60 * 60 * 24 * 30;
-
-    if (!hasValidCoordinates || !isFresh) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+    const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") as StoredLocation | null;
+    if (!value || Date.now() - value.timestamp > 30 * 86400000) return null;
+    return value;
+  } catch { return null; }
 }
 
-function storeUserLocation(location: StoredLocation) {
-  try {
-    window.localStorage.setItem(STORED_LOCATION_KEY, JSON.stringify(location));
-  } catch {
-    // Storage can be unavailable in private browsing modes.
-  }
+function storeLocation(location: UserLocation) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ coordinates: toLngLat(location), timestamp: location.timestamp })); } catch { /* private browsing */ }
 }
 
-function googleMapsUrl(place: Place) {
-  const [lng, lat] = place.coordinates;
-  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+function placesGeoJson(items: Place[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  return { type: "FeatureCollection", features: items.map((place) => ({ type: "Feature", properties: { id: place.id, category: place.category, title: place.title }, geometry: { type: "Point", coordinates: place.coordinates } })) };
 }
 
 function placePhotos(place: Place): PlacePhoto[] {
   if (place.photos?.length) return place.photos;
   if (place.imageUrl) return [{ url: place.imageUrl, label: place.title }];
   return [
-    {
-      url: `https://picsum.photos/seed/${place.id}-${encodeURIComponent(place.title)}-hero/1200/820`,
-      label: place.title,
-    },
-    {
-      url: `https://picsum.photos/seed/${place.id}-${encodeURIComponent(place.region)}-detail/900/1120`,
-      label: `${place.region} mood`,
-    },
-    {
-      url: `https://picsum.photos/seed/${place.id}-armenia-route/900/1120`,
-      label: "Passport stop",
-    },
+    { url: `https://picsum.photos/seed/${place.id}-${encodeURIComponent(place.title)}-hero/1200/820`, label: place.title },
+    { url: `https://picsum.photos/seed/${place.id}-${encodeURIComponent(place.region)}-detail/900/1120`, label: `${place.region} mood` },
+    { url: `https://picsum.photos/seed/${place.id}-armenia-route/900/1120`, label: "Passport stop" },
   ];
 }
 
-function placeAddress(place: Place) {
-  return place.address || `${place.title}, ${place.region}, Armenia`;
-}
-
-function placeHours(place: Place) {
+function placeHours(place: Place, language: Language) {
   if (place.hours) return place.hours;
-  if (place.category === "buy") return "Сегодня: 10:00-20:00";
-  if (place.category === "stamp") return "Сегодня: 09:00-18:00";
-  return "Открыто круглосуточно";
+  if (place.category === "buy") return `${t(language, "today")}: 10:00–20:00`;
+  if (place.category === "stamp") return `${t(language, "today")}: 09:00–18:00`;
+  return t(language, "openAllDay");
 }
 
-function placeBestTime(place: Place) {
+function placeBestTime(place: Place, language: Language) {
   if (place.bestTime) return place.bestTime;
-  if (place.region === "Yerevan") return "Вечером";
-  if (["Syunik", "Vayots Dzor", "Aragatsotn"].includes(place.region)) return "Утром";
-  return "Днём";
+  if (place.region === "Yerevan") return t(language, "evening");
+  if (["Syunik", "Vayots Dzor", "Aragatsotn"].includes(place.region)) return t(language, "morning");
+  return t(language, "day");
 }
 
-function markerSvg(icon: "basket" | "stamp" | "pin") {
-  const icons = {
-    basket:
-      '<path d="M23 30h22l-2.4 13.8a4 4 0 0 1-4 3.3h-9.2a4 4 0 0 1-4-3.3L23 30Z" fill="none" stroke="#245c4b" stroke-width="3.4" stroke-linejoin="round"/><path d="M28.8 30c1-6 3.8-8.7 5.2-8.7s4.2 2.7 5.2 8.7" fill="none" stroke="#245c4b" stroke-width="3.4" stroke-linecap="round"/><path d="M30 37h8" stroke="#7f1730" stroke-width="3.2" stroke-linecap="round"/>',
-    stamp:
-      '<path d="M27 20h14v9a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5V20Z" fill="none" stroke="#245c4b" stroke-width="3.3" stroke-linejoin="round"/><path d="M24 36h20l3.2 8.5H20.8L24 36Z" fill="none" stroke="#245c4b" stroke-width="3.3" stroke-linejoin="round"/><path d="M21 48h26" stroke="#7f1730" stroke-width="3.6" stroke-linecap="round"/><path d="M31 26h6" stroke="#7f1730" stroke-width="3" stroke-linecap="round"/>',
-    pin:
-      '<path d="M34 49s12.5-11.2 12.5-21.5A12.5 12.5 0 0 0 34 15a12.5 12.5 0 0 0-12.5 12.5C21.5 37.8 34 49 34 49Z" fill="none" stroke="#245c4b" stroke-width="3.4" stroke-linejoin="round"/><circle cx="34" cy="27.5" r="5" fill="none" stroke="#7f1730" stroke-width="3.2"/>',
-  };
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="68" height="68" viewBox="0 0 68 68">
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#26361f" flood-opacity=".26"/>
-    </filter>
-    <g filter="url(#shadow)">
-      <circle cx="34" cy="34" r="24" fill="#fbfff4" stroke="#7f1730" stroke-width="4"/>
-      <circle cx="34" cy="34" r="14.5" fill="#f3fff4" stroke="#245c4b" stroke-width="2.6" opacity=".28"/>
-      ${icons[icon]}
-    </g>
-  </svg>`;
+function googleMapsUrl(place: Place) {
+  const [longitude, latitude] = place.coordinates;
+  return `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 }
 
-function loadSvgImage(map: MapboxMap, id: string, svg: string) {
-  return new Promise<void>((resolve, reject) => {
-    if (map.hasImage(id)) {
-      resolve();
-      return;
-    }
-
-    const image = new Image(68, 68);
-    image.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 68;
-      canvas.height = 68;
-      const context = canvas.getContext("2d");
-      if (!context) {
-        reject(new Error("Could not create marker canvas"));
-        return;
-      }
-      context.drawImage(image, 0, 0, 68, 68);
-      map.addImage(id, context.getImageData(0, 0, 68, 68), { pixelRatio: 1 });
-      resolve();
-    };
-    image.onerror = reject;
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  });
+function setSource(map: mapboxgl.Map | null, id: string, data: GeoJSON.FeatureCollection) {
+  (map?.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData(data);
 }
 
-async function addMarkerImages(map: MapboxMap) {
-  await Promise.all([
-    loadSvgImage(map, "passport-buy-marker", markerSvg("basket")),
-    loadSvgImage(map, "passport-stamp-marker", markerSvg("stamp")),
-    loadSvgImage(map, "passport-sticker-marker", markerSvg("pin")),
-  ]);
+function previewGeometry(routes: NavigationRoute[]): GeoJSON.LineString {
+  const coordinates = routes.flatMap((route) => route.geometry.coordinates);
+  return { type: "LineString", coordinates };
+}
+
+function activeNavigationStatus(status: NavigationStatus) {
+  return status === "navigating" || status === "rerouting" || status === "arrived";
+}
+
+function routeSourceKey(state: NavigationState) {
+  const progressBucket = state.progress ? Math.round(state.progress.traveledDistance / 3) : "preview";
+  const routeGeometryKey = state.routes.map((route) => {
+    const first = route.geometry.coordinates[0] || [];
+    const last = route.geometry.coordinates.at(-1) || [];
+    return `${route.id}:${route.distance}:${route.duration}:${route.geometry.coordinates.length}:${first.join(",")}:${last.join(",")}`;
+  }).join("|");
+  return [
+    state.status,
+    state.travelMode,
+    state.selectedRouteIndex,
+    routeGeometryKey,
+    progressBucket,
+  ].join(":");
+}
+
+function storedTravelMode(): TravelMode {
+  if (typeof window === "undefined") return "driving";
+  const value = window.localStorage.getItem(TRAVEL_MODE_STORAGE_KEY);
+  return value === "walking" || value === "cycling" || value === "driving" ? value : "driving";
+}
+
+function slugFromPath() {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(/^\/p\/([^/]+)\/?$/i);
+  return match ? decodeURIComponent(match[1]).toLowerCase() : null;
+}
+
+function localizedPlace(place: Place, language: Language): Place {
+  const content = place.translations?.[language];
+  if (!content) return place;
+  return { ...place, title: content.title || place.title, region: content.region || place.region, description: content.description || place.description, address: content.address || place.address, hours: content.hours || place.hours, bestTime: content.bestTime || place.bestTime, routeDescription: content.routeDescription || place.routeDescription, nearby: content.nearby || place.nearby, atmosphere: content.atmosphere || place.atmosphere, timeToSpend: content.timeToSpend || place.timeToSpend, whenVisit: content.whenVisit || place.whenVisit, howToGet: content.howToGet || place.howToGet, price: content.price || place.price, accessibility: content.accessibility || place.accessibility };
+}
+
+export function placeSlug(place: Pick<Place, "slug" | "title" | "id">) {
+  return place.slug?.trim() || place.title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-").replace(/-+/g, "-") || `place-${place.id}`;
 }
 
 export default function MapExperience() {
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<MapboxMap | null>(null);
-  const orientationHeadingRef = useRef<number | null>(null);
-  const geolocationServiceRef = useRef(new GeolocationService());
-  const cameraControllerRef = useRef(new CameraController());
-  const routeRequestRef = useRef<AbortController | null>(null);
-  const rerouteRequestRef = useRef<AbortController | null>(null);
-  const navigationStateRef = useRef(initialNavigationState);
-  const suppressCameraEventsRef = useRef(false);
-  const freeCameraReturnRef = useRef<number | null>(null);
+  const shellRef = useRef<HTMLElement | null>(null);
+  const topOverlayRef = useRef<HTMLElement | null>(null);
+  const bottomOverlayRef = useRef<HTMLElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const mapRef = useRef<mapboxgl.Map | null>(null);
+  const stateRef = useRef(initialNavigationState);
+  const routeAbortRef = useRef<AbortController | null>(null);
+  const rerouteAbortRef = useRef<AbortController | null>(null);
+  const lastProgressAtRef = useRef(0);
+  const simulationIndexRef = useRef(0);
+  const simulationTimerRef = useRef<number | null>(null);
+  const simulationSpeedRef = useRef(1);
+  const geolocationRef = useRef(new GeolocationService());
+  const interpolationRef = useRef(new LocationInterpolator());
+  const headingServiceRef = useRef(new DeviceHeadingService());
+  const cameraRef = useRef(new CameraController());
+  const deviceHeadingRef = useRef<number | null>(null);
+  const lastRouteSourceRef = useRef({ key: "", at: 0 });
+  const lastUserSourceRef = useRef({ at: 0 });
+  const displayedLocationRef = useRef<UserLocation | null>(null);
+  const placePanelCloseTimerRef = useRef<number | null>(null);
+  const mapOpenedAtRef = useRef(Date.now());
+  const selectedOpenedAtRef = useRef<{ id: number; at: number } | null>(null);
+  const [state, dispatch] = useReducer(navigationReducer, initialNavigationState, (initial) => ({ ...initial, travelMode: storedTravelMode() }));
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState("");
+  const [sourcePlaces, setSourcePlaces] = useState<Place[]>(defaultPlaces);
   const [activeCategory, setActiveCategory] = useState<PlaceCategory | "all">("all");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Place | null>(null);
-  const [originQuery, setOriginQuery] = useState("Моё местоположение");
+  const [placePanelClosing, setPlacePanelClosing] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<number[]>(() => {
+    if (typeof window === "undefined") return [];
+    try { return JSON.parse(window.localStorage.getItem(FAVORITES_STORAGE_KEY) || "[]").filter((id: unknown): id is number => typeof id === "number"); } catch { return []; }
+  });
+  const [detailMode, setDetailMode] = useState<"gallery" | "video" | "feature" | null>(null);
+  const [galleryIndex, setGalleryIndex] = useState(0);
+  const [language, setLanguage] = useState<Language>(() => readLanguage());
+  const places = useMemo(() => sourcePlaces.filter((place) => place.published !== false).map((place) => localizedPlace(place, language)), [language, sourcePlaces]);
+  const [originQuery, setOriginQuery] = useState<string>(() => t(readLanguage(), "gps"));
   const [originSuggestions, setOriginSuggestions] = useState<OriginSuggestion[]>([]);
-  const [isOriginFocused, setIsOriginFocused] = useState(false);
-  const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState(() =>
-    (process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "").trim() ? "" : "Добавьте Mapbox token в файл .env: NEXT_PUBLIC_MAPBOX_TOKEN=ваш_ключ",
-  );
-  const [navigationState, dispatchNavigation] = useReducer(navigationReducer, initialNavigationState);
-
+  const [originFocused, setOriginFocused] = useState(false);
+  const [deviceHeading, setDeviceHeading] = useState<number | null>(null);
+  const [lastGpsInterval, setLastGpsInterval] = useState(0);
+  const capabilityProfile = useMemo(() => detectCapabilityProfile(), []);
   const token = (process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "").trim();
-  const hasToken = Boolean(token && !["undefined", "null", "your_mapbox_public_token_here"].includes(token));
-  const activeRoute = selectedRoute(navigationState);
-  const isRouteUiActive =
-    Boolean(navigationState.destination) ||
-    navigationState.status === "building-route" ||
-    navigationState.status === "route-preview" ||
-    navigationState.status === "navigating" ||
-    navigationState.status === "rerouting" ||
-    navigationState.status === "arrived";
-  const isPreviewPanelVisible =
-    Boolean(navigationState.destination) &&
-    navigationState.status !== "navigating" &&
-    navigationState.status !== "rerouting";
-  const isFreeNavigationPanelVisible =
-    navigationState.status === "navigating" && navigationState.cameraMode === "free";
+  const viewport = useResponsiveMapInsets(shellRef, topOverlayRef, bottomOverlayRef, sidebarRef);
+  const activeRoute = selectedRoute(state);
+  const routeUi = Boolean(state.destination);
+  const navigating = activeNavigationStatus(state.status);
+  const debugEnabled = process.env.NODE_ENV !== "production" && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("navDebug") === "1";
+
+  useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => {
+    trackAnalytics("map_view", { language });
+    const finish = () => trackAnalytics("map_view", { language, durationSeconds: (Date.now() - mapOpenedAtRef.current) / 1000 });
+    window.addEventListener("pagehide", finish);
+    return () => { window.removeEventListener("pagehide", finish); };
+  }, []);
+  useEffect(() => { window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language); }, [language]);
+  useEffect(() => {
+    let controller: AbortController | null = null;
+    const refreshPlaces = () => {
+      controller?.abort();
+      controller = new AbortController();
+      fetch("/api/places", { signal: controller.signal }).then((response) => response.ok ? response.json() : null).then((data: { places?: Place[] } | null) => {
+        if (!Array.isArray(data?.places)) return;
+        setSourcePlaces(data.places);
+      }).catch(() => undefined);
+    };
+    refreshPlaces();
+    window.addEventListener(PLACES_UPDATED_EVENT, refreshPlaces);
+    return () => { controller?.abort(); window.removeEventListener(PLACES_UPDATED_EVENT, refreshPlaces); };
+  }, []);
+  useEffect(() => {
+    const syncFromPath = () => {
+      const slug = slugFromPath();
+      if (!slug) {
+        setSelected(null);
+        setDetailMode(null);
+        return;
+      }
+      const place = sourcePlaces.find((item) => placeSlug(item).toLowerCase() === slug && item.published !== false);
+      if (place) {
+        setSelected(localizedPlace(place, language));
+        setPlacePanelClosing(false);
+        setDetailMode(null);
+      }
+    };
+    syncFromPath();
+    window.addEventListener("popstate", syncFromPath);
+    return () => window.removeEventListener("popstate", syncFromPath);
+  }, [language, sourcePlaces]);
+  useEffect(() => { window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoriteIds)); }, [favoriteIds]);
+  useEffect(() => {
+    const offline = () => dispatch({ type: "SET_TRANSIENT_MESSAGE", message: NAVIGATION_ERRORS.network });
+    const online = () => dispatch({ type: "SET_TRANSIENT_MESSAGE", message: null });
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    if (!navigator.onLine) offline();
+    return () => { window.removeEventListener("offline", offline); window.removeEventListener("online", online); };
+  }, []);
 
   const visiblePlaces = useMemo(() => {
-    const lowered = query.trim().toLowerCase();
-    return places.filter((place) => {
-      const matchesCategory = activeCategory === "all" || place.category === activeCategory;
-      const matchesQuery =
-        !lowered ||
-        place.title.toLowerCase().includes(lowered) ||
-        place.region.toLowerCase().includes(lowered) ||
-        place.description.toLowerCase().includes(lowered);
-
-      return matchesCategory && matchesQuery;
-    });
-  }, [activeCategory, query]);
+    const text = query.trim().toLowerCase();
+    const matchesCategory = (place: Place) => activeCategory === "all" || place.category === activeCategory;
+    if (activeCategory === "favorites") return places.filter((place) => favoriteIds.includes(place.id));
+    if (!text) return places.filter(matchesCategory);
+    const matches = places.filter((place) => `${place.title} ${place.region} ${place.description}`.toLowerCase().includes(text));
+    if (!matches.length) return places.filter((place) => matchesCategory(place) && `${place.title} ${place.region} ${place.description}`.toLowerCase().includes(text));
+    const nearbyIds = new Set(matches.flatMap((match) => places.filter((place) => distanceMeters(fromLngLat(place.coordinates), fromLngLat(match.coordinates)) <= 10000).map((place) => place.id)));
+    return places.filter((place) => matchesCategory(place) && nearbyIds.has(place.id));
+  }, [activeCategory, favoriteIds, places, query]);
+  const mapPlaces = useMemo(() => placesGeoJson(visiblePlaces), [visiblePlaces]);
 
   useEffect(() => {
-    navigationStateRef.current = navigationState;
-  }, [navigationState]);
-
-  const updateNavigationSources = useCallback((state = navigationStateRef.current) => {
-    const map = mapRef.current;
-    if (!mapReady || !map) return;
-    map.getSource("navigation-routes")?.setData(routeFeatureCollection(state.routes, state.selectedRouteIndex, state.progress));
-    map.getSource("navigation-destination")?.setData(destinationFeatureCollection(state.destination));
-    map.getSource("navigation-user")?.setData(userLocationFeatureCollection(state.userLocation, state.travelMode));
-  }, [mapReady]);
-
-  const requestInitialLocation = useCallback(() => {
-    dispatchNavigation({ type: "REQUEST_LOCATION" });
-    geolocationServiceRef.current
-      .getCurrentPosition()
-      .then((location) => {
-        dispatchNavigation({ type: "LOCATION_UPDATED", location });
-        storeUserLocation({ coordinates: [location.longitude, location.latitude], timestamp: location.timestamp });
-      })
-      .catch((error) => dispatchNavigation({ type: "LOCATION_ERROR", error }));
-  }, []);
-
-  const selectDestination = useCallback((place: Place) => {
-    dispatchNavigation({ type: "SET_DESTINATION", destination: placeToDestination(place) });
-    setOriginQuery(navigationStateRef.current.origin?.title || "Моё местоположение");
-    setSelected(null);
-  }, []);
-
-  useEffect(() => {
-    if (!hasToken || !isOriginFocused) return;
-    const trimmed = originQuery.trim();
-
+    if (!token || !originFocused) return;
+    const text = originQuery.trim();
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => {
-      if (!trimmed || trimmed === "Моё местоположение") {
-        setOriginSuggestions([]);
-        return;
+    const timer = window.setTimeout(async () => {
+      if (!text || text === t(language, "gps")) return setOriginSuggestions([]);
+      try {
+        const url = new URL(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(text)}.json`);
+        url.searchParams.set("access_token", token);
+        url.searchParams.set("country", "AM");
+        url.searchParams.set("language", language);
+        url.searchParams.set("limit", "5");
+        url.searchParams.set("proximity", "44.5152,40.1872");
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error("geocoding_failed");
+        const data = await response.json() as { features?: Array<{ id: string; text?: string; place_name?: string; center?: [number, number] }> };
+        setOriginSuggestions((data.features || []).flatMap((feature) => feature.center ? [{ id: feature.id, title: feature.text || feature.place_name || t(language, "waypoint"), subtitle: feature.place_name || "Armenia", coordinates: fromLngLat(feature.center) }] : []));
+      } catch {
+        if (!controller.signal.aborted) setOriginSuggestions([]);
       }
+    }, 280);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [originFocused, originQuery, token, language]);
 
-      const url = new URL(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(trimmed)}.json`);
-      url.searchParams.set("access_token", token);
-      url.searchParams.set("country", "AM");
-      url.searchParams.set("language", "ru");
-      url.searchParams.set("limit", "5");
-      url.searchParams.set("proximity", "44.5152,40.1872");
-
-      fetch(url, { signal: controller.signal })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((data) => {
-          const features = Array.isArray(data?.features) ? data.features : [];
-          setOriginSuggestions(
-            features.map((feature: { id: string; text?: string; place_name?: string; center?: [number, number] }) => ({
-              id: feature.id,
-              title: feature.text || feature.place_name || "Точка",
-              subtitle: feature.place_name || "Армения",
-              coordinates: {
-                longitude: feature.center?.[0] || 0,
-                latitude: feature.center?.[1] || 0,
-              },
-            })),
-          );
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setOriginSuggestions([]);
-        });
-    }, trimmed && trimmed !== "Моё местоположение" ? 280 : 0);
-
-    return () => {
-      window.clearTimeout(timeout);
-      controller.abort();
-    };
-  }, [hasToken, isOriginFocused, originQuery, token]);
-
-  useEffect(() => {
-    if (!hasToken) {
-      return;
-    }
-
-    let cancelled = false;
-    const geolocationService = geolocationServiceRef.current;
-
-    const handleOrientation = (event: DeviceOrientationEvent & { webkitCompassHeading?: number }) => {
-      const heading =
-        typeof event.webkitCompassHeading === "number"
-          ? event.webkitCompassHeading
-          : typeof event.alpha === "number"
-            ? 360 - event.alpha
-            : null;
-
-      if (heading !== null && Number.isFinite(heading)) {
-        orientationHeadingRef.current = ((heading % 360) + 360) % 360;
-      }
-    };
-
-    const requestOrientation = () => {
-      const orientationEvent = window.DeviceOrientationEvent as typeof DeviceOrientationEvent & {
-        requestPermission?: () => Promise<"granted" | "denied" | "prompt">;
-      };
-      if (!orientationEvent) return;
-
-      if (typeof orientationEvent.requestPermission === "function") {
-        orientationEvent
-          .requestPermission()
-          .then((state: string) => {
-            if (state === "granted") {
-              window.addEventListener("deviceorientation", handleOrientation, true);
-              window.addEventListener("deviceorientationabsolute", handleOrientation, true);
-            }
-          })
-          .catch(() => {});
-        return;
-      }
-
-      window.addEventListener("deviceorientation", handleOrientation, true);
-      window.addEventListener("deviceorientationabsolute", handleOrientation, true);
-    };
-
-    loadMapboxAssets()
-      .then(() => {
-        if (cancelled || !mapContainerRef.current || mapRef.current || !window.mapboxgl) {
-          return;
-        }
-
-        window.mapboxgl.accessToken = token;
-        const storedLocation = readStoredLocation();
-        const map = new window.mapboxgl.Map({
-          container: mapContainerRef.current,
-          style: "mapbox://styles/mapbox/standard",
-          center: storedLocation?.coordinates || DEFAULT_MAP_CENTER,
-          zoom: storedLocation ? USER_MAP_ZOOM : DEFAULT_MAP_ZOOM,
-          pitch: 52,
-          bearing: -22,
-          antialias: true,
-          config: {
-            basemap: {
-              lightPreset: "dusk",
-              show3dObjects: true,
-              showPointOfInterestLabels: true,
-              showPlaceLabels: true,
-              showRoadLabels: true,
-            },
-          },
-          attributionControl: false,
-        });
-
-        mapRef.current = map;
-        map.addControl(new window.mapboxgl.NavigationControl({ visualizePitch: true }), "bottom-right");
-        map.addControl(new window.mapboxgl.AttributionControl({ compact: true }), "bottom-left");
-
-        map.on("load", async () => {
-          map.setFog({
-            color: "rgba(26, 28, 42, 0.72)",
-            "high-color": "rgba(54, 66, 96, 0.9)",
-            "horizon-blend": 0.12,
-            "space-color": "#111522",
-            "star-intensity": 0.08,
-          });
-
-          await addMarkerImages(map);
-
-          map.addSource("passport-places", {
-            type: "geojson",
-            data: toGeoJson(places),
-            cluster: true,
-            clusterMaxZoom: 10,
-            clusterRadius: 54,
-          });
-
-          map.addLayer({
-            id: "clusters",
-            type: "circle",
-            source: "passport-places",
-            filter: ["has", "point_count"],
-            paint: {
-              "circle-color": "rgba(255, 255, 255, 0.94)",
-              "circle-radius": ["step", ["get", "point_count"], 27, 5, 31, 12, 36],
-              "circle-stroke-color": "#7f1730",
-              "circle-stroke-width": 4,
-              "circle-opacity": 1,
-              "circle-stroke-opacity": 1,
-              "circle-emissive-strength": 1,
-              "circle-pitch-scale": "viewport",
-              "circle-pitch-alignment": "viewport",
-            },
-          });
-
-          map.addLayer({
-            id: "cluster-count",
-            type: "symbol",
-            source: "passport-places",
-            filter: ["has", "point_count"],
-            layout: {
-              "text-field": ["get", "point_count_abbreviated"],
-              "text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
-              "text-size": 20,
-            },
-            paint: {
-              "text-color": "#b01836",
-              "text-emissive-strength": 1,
-            },
-          });
-
-          map.addLayer({
-            id: "unclustered-markers",
-            type: "symbol",
-            source: "passport-places",
-            filter: ["!", ["has", "point_count"]],
-            layout: {
-              "icon-image": [
-                "match",
-                ["get", "category"],
-                "buy",
-                "passport-buy-marker",
-                "stamp",
-                "passport-stamp-marker",
-                "passport-sticker-marker",
-              ],
-              "icon-size": ["interpolate", ["linear"], ["zoom"], 5, 1.02, 9, 1.08, 13, 1.12],
-              "icon-anchor": "bottom",
-              "icon-allow-overlap": true,
-              "icon-ignore-placement": true,
-            },
-          });
-
-          map.addSource("navigation-routes", {
-            type: "geojson",
-            data: emptyFeatureCollection(),
-          });
-
-          map.addLayer({
-            id: "route-alternative",
-            type: "line",
-            source: "navigation-routes",
-            filter: ["==", ["get", "kind"], "alternative"],
-            layout: {
-              "line-cap": "round",
-              "line-join": "round",
-            },
-            paint: {
-              "line-color": "rgba(255, 255, 255, 0.75)",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 8, 16, 12],
-              "line-opacity": 0.66,
-            },
-          }, "unclustered-markers");
-
-          map.addLayer({
-            id: "route-casing",
-            type: "line",
-            source: "navigation-routes",
-            filter: ["in", ["get", "kind"], ["literal", ["remaining", "traveled"]]],
-            layout: {
-              "line-cap": "round",
-              "line-join": "round",
-            },
-            paint: {
-              "line-color": "rgba(255, 255, 255, 0.95)",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 8, 12, 14, 16, 19],
-              "line-opacity": 0.96,
-            },
-          }, "unclustered-markers");
-
-          map.addLayer({
-            id: "route-traveled",
-            type: "line",
-            source: "navigation-routes",
-            filter: ["==", ["get", "kind"], "traveled"],
-            layout: {
-              "line-cap": "round",
-              "line-join": "round",
-            },
-            paint: {
-              "line-color": "rgba(112, 128, 150, 0.82)",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 12, 7, 16, 10],
-            },
-          }, "unclustered-markers");
-
-          map.addLayer({
-            id: "route-remaining",
-            type: "line",
-            source: "navigation-routes",
-            filter: ["==", ["get", "kind"], "remaining"],
-            layout: {
-              "line-cap": "round",
-              "line-join": "round",
-            },
-            paint: {
-              "line-color": "#245c4b",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 5, 12, 8, 16, 11],
-            },
-          }, "unclustered-markers");
-
-          map.addSource("navigation-destination", {
-            type: "geojson",
-            data: emptyFeatureCollection(),
-          });
-
-          map.addLayer({
-            id: "route-destination",
-            type: "circle",
-            source: "navigation-destination",
-            paint: {
-              "circle-color": "#f31d4f",
-              "circle-radius": 10,
-              "circle-stroke-color": "#fffdf7",
-              "circle-stroke-width": 4,
-              "circle-pitch-scale": "viewport",
-            },
-          });
-
-          map.addSource("navigation-user", {
-            type: "geojson",
-            data: emptyFeatureCollection(),
-          });
-
-          map.addLayer({
-            id: "user-accuracy",
-            type: "fill",
-            source: "navigation-user",
-            filter: ["==", ["get", "kind"], "accuracy"],
-            paint: {
-              "fill-color": "rgba(39, 124, 198, 0.2)",
-              "fill-outline-color": "rgba(255, 255, 255, 0.68)",
-            },
-          });
-
-          map.addLayer({
-            id: "user-heading",
-            type: "fill",
-            source: "navigation-user",
-            filter: ["==", ["get", "kind"], "heading"],
-            paint: {
-              "fill-color": "rgba(25, 102, 184, 0.34)",
-              "fill-outline-color": "rgba(255, 255, 255, 0.72)",
-            },
-          });
-
-          map.addLayer({
-            id: "user-position-halo",
-            type: "circle",
-            source: "navigation-user",
-            filter: ["==", ["get", "kind"], "position"],
-            paint: {
-              "circle-color": "#ffffff",
-              "circle-radius": 15,
-              "circle-stroke-color": "rgba(8, 40, 56, 0.24)",
-              "circle-stroke-width": 7,
-              "circle-pitch-scale": "viewport",
-            },
-          });
-
-          map.addLayer({
-            id: "user-position",
-            type: "circle",
-            source: "navigation-user",
-            filter: ["==", ["get", "kind"], "position"],
-            paint: {
-              "circle-color": "#1677d2",
-              "circle-radius": 8,
-              "circle-stroke-color": "#ffffff",
-              "circle-stroke-width": 3,
-              "circle-pitch-scale": "viewport",
-            },
-          });
-
-          map.on("click", "clusters", (event: MapboxLayerClickEvent) => {
-            const features = map.queryRenderedFeatures(event.point, { layers: ["clusters"] });
-            const clusterId = Number(features[0]?.properties.cluster_id);
-            const source = map.getSource("passport-places");
-            if (!source?.getClusterExpansionZoom || !Number.isFinite(clusterId)) return;
-            source.getClusterExpansionZoom(clusterId, (error: Error | null, zoom: number) => {
-              if (error) return;
-              map.easeTo({
-                center: features[0].geometry.coordinates,
-                zoom,
-                duration: 700,
-              });
-            });
-          });
-
-          map.on("click", "unclustered-markers", (event: MapboxLayerClickEvent) => {
-            const feature = event.features[0];
-            const place = places.find((item) => item.id === Number(feature?.properties.id));
-            if (!place) return;
-            const state = navigationStateRef.current;
-            if (state.destination && state.status !== "navigating" && state.status !== "rerouting") {
-              dispatchNavigation({ type: "SET_DESTINATION", destination: placeToDestination(place) });
-              setSelected(null);
-              return;
-            }
-            setSelected(place);
-            map.easeTo({
-              center: place.coordinates,
-              zoom: Math.max(map.getZoom(), 9),
-              offset: [180, 0],
-              duration: 500,
-            });
-          });
-
-          map.on("mouseenter", "clusters", () => {
-            map.getCanvas().style.cursor = "pointer";
-          });
-          map.on("mouseenter", "unclustered-markers", () => {
-            map.getCanvas().style.cursor = "pointer";
-          });
-          map.on("mouseleave", "clusters", () => {
-            map.getCanvas().style.cursor = "";
-          });
-          map.on("mouseleave", "unclustered-markers", () => {
-            map.getCanvas().style.cursor = "";
-          });
-          ["dragstart", "rotatestart", "pitchstart", "zoomstart"].forEach((eventName) => {
-            map.on(eventName, () => {
-              if (suppressCameraEventsRef.current) return;
-              const state = navigationStateRef.current;
-              if (state.status === "navigating" && state.cameraMode !== "free") {
-                dispatchNavigation({ type: "SET_CAMERA_MODE", cameraMode: "free" });
-              }
-              if (state.status === "navigating") {
-                if (freeCameraReturnRef.current) window.clearTimeout(freeCameraReturnRef.current);
-                freeCameraReturnRef.current = window.setTimeout(() => {
-                  dispatchNavigation({ type: "SET_CAMERA_MODE", cameraMode: "follow-heading" });
-                  const latest = navigationStateRef.current.userLocation;
-                  if (latest && mapRef.current) {
-                    suppressCameraEventsRef.current = true;
-                    cameraControllerRef.current.centerOnUser(mapRef.current, latest, latest.heading);
-                    window.setTimeout(() => {
-                      suppressCameraEventsRef.current = false;
-                    }, 800);
-                  }
-                }, 4200);
-              }
-            });
-          });
-
-          setMapReady(true);
-          requestOrientation();
-          requestInitialLocation();
-        });
-      })
-      .catch(() => {
-        setMapError("Не удалось загрузить Mapbox. Проверьте интернет и токен.");
-      });
-
-    return () => {
-      cancelled = true;
-      if (mapRef.current) {
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-      geolocationService.stopWatching();
-      routeRequestRef.current?.abort();
-      rerouteRequestRef.current?.abort();
-      if (freeCameraReturnRef.current) window.clearTimeout(freeCameraReturnRef.current);
-      window.removeEventListener("deviceorientation", handleOrientation as EventListener, true);
-      window.removeEventListener("deviceorientationabsolute", handleOrientation as EventListener, true);
-    };
-  }, [hasToken, token, requestInitialLocation]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!mapReady || !map?.getSource("passport-places")) return;
-    map.getSource("passport-places").setData(toGeoJson(visiblePlaces));
-  }, [mapReady, visiblePlaces]);
-
-  useEffect(() => {
-    updateNavigationSources(navigationState);
-  }, [navigationState, updateNavigationSources]);
-
-  const currentOrigin = useCallback(() => {
-    const manualOrigin = navigationStateRef.current.origin;
-    if (manualOrigin) {
-      return { ...manualOrigin.coordinates, accuracy: 25, heading: null, speed: null, timestamp: Date.now() } satisfies NavigationUserLocation;
-    }
-    const location = navigationStateRef.current.userLocation;
-    if (location) return location;
-    const storedLocation = readStoredLocation();
-    return storedLocation ? { ...fromLngLat(storedLocation.coordinates), accuracy: 30, heading: null, speed: null, timestamp: storedLocation.timestamp } satisfies NavigationUserLocation : null;
+  const setRouteSource = useCallback((next = stateRef.current, force = false) => {
+    const key = routeSourceKey(next);
+    if (!force && key === lastRouteSourceRef.current.key) return;
+    // A changed route/mode is a semantic update and must not be dropped by
+    // a visual throttle; otherwise a fast mode switch can leave the map blank.
+    lastRouteSourceRef.current = { key, at: performance.now() };
+    setSource(mapRef.current, SOURCE_IDS.routes, routeFeatureCollection(next.routes, next.selectedRouteIndex, next.progress, { activeNavigation: activeNavigationStatus(next.status) }));
   }, []);
 
-  const fitRouteInView = useCallback((route: GeoJSON.LineString, reservePreviewPanel: boolean) => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    const compact = window.innerWidth <= 720;
-    const desktopPanelWidth = Math.min(590, window.innerWidth * 0.42);
-    const previewPadding = compact
-      ? undefined
-      : {
-          top: 112,
-          right: 80,
-          bottom: 170,
-          left: reservePreviewPanel ? Math.ceil(desktopPanelWidth + 54) : 80,
-        };
-
-    suppressCameraEventsRef.current = true;
-    cameraControllerRef.current.fitRoute(map, route, compact, previewPadding);
-    window.setTimeout(() => {
-      suppressCameraEventsRef.current = false;
-    }, 1000);
+  const setUserSource = useCallback((displayed: UserLocation | null, mode: TravelMode, force = false) => {
+    const now = performance.now();
+    if (!force && now - lastUserSourceRef.current.at < USER_SOURCE_MIN_INTERVAL_MS) return;
+    lastUserSourceRef.current.at = now;
+    displayedLocationRef.current = displayed;
+    setSource(mapRef.current, SOURCE_IDS.user, userLocationFeatureCollection(displayed, mode));
   }, []);
 
-  const centerNavigationCamera = useCallback(() => {
-    const map = mapRef.current;
-    const location = navigationStateRef.current.userLocation || currentOrigin();
-    if (!map || !location) return;
+  const updateAllSources = useCallback((next = stateRef.current) => {
+    setRouteSource(next);
+    setSource(mapRef.current, SOURCE_IDS.destination, destinationFeatureCollection(next.destination));
+    // During navigation the interpolator owns the visible user point. Using
+    // state.userLocation here would jump the marker to the GPS target while
+    // camera frames are still following the displayed/interpolated position.
+    const displayed = activeNavigationStatus(next.status)
+      ? displayedLocationRef.current ?? next.userLocation
+      : next.userLocation;
+    setUserSource(displayed, next.travelMode);
+  }, [setRouteSource, setUserSource]);
 
-    if (freeCameraReturnRef.current) {
-      window.clearTimeout(freeCameraReturnRef.current);
-      freeCameraReturnRef.current = null;
-    }
+  useEffect(() => { if (mapReady) updateAllSources(state); }, [mapReady, state, updateAllSources]);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.localStorage.setItem(TRAVEL_MODE_STORAGE_KEY, state.travelMode);
+  }, [state.travelMode]);
+  useEffect(() => {
+    shellRef.current?.style.setProperty("--navigation-sidebar-width", `${viewport.leftInset}px`);
+    shellRef.current?.style.setProperty("--navigation-top-overlay", `${viewport.topInset}px`);
+    shellRef.current?.style.setProperty("--navigation-bottom-overlay", `${viewport.bottomInset}px`);
+  }, [viewport]);
+  useEffect(() => { mapRef.current?.resize(); }, [viewport]);
+  useEffect(() => {
+    if (!mapReady || !navigating || !mapRef.current) return;
+    const current = stateRef.current;
+    if ((current.cameraMode !== "follow-heading" && current.cameraMode !== "follow-user") || !current.userLocation) return;
+    // Route preview and active navigation have very different overlays. Once
+    // the active panels are measured, immediately place the user in the lower
+    // route-view area instead of waiting for the next GPS sample.
+    cameraRef.current.recenter(mapRef.current, displayedLocationRef.current ?? current.userLocation, current.travelMode, viewport);
+  }, [mapReady, navigating, viewport]);
+  const currentOrigin = useCallback((): UserLocation | null => {
+    const current = stateRef.current;
+    if (current.origin) return { ...current.origin.coordinates, accuracy: 20, heading: null, speed: null, timestamp: Date.now() };
+    if (current.userLocation) return current.userLocation;
+    const stored = readStoredLocation();
+    return stored ? { ...fromLngLat(stored.coordinates), accuracy: 35, heading: null, speed: null, timestamp: stored.timestamp } : null;
+  }, []);
 
-    dispatchNavigation({ type: "SET_CAMERA_MODE", cameraMode: "follow-heading" });
-    suppressCameraEventsRef.current = true;
-    cameraControllerRef.current.centerOnUser(map, location, location.heading);
-    window.setTimeout(() => {
-      suppressCameraEventsRef.current = false;
-    }, 800);
-  }, [currentOrigin]);
+  useEffect(() => {
+    if (!mapReady) return;
+    geolocationRef.current.getCurrentPosition().then((location) => {
+      dispatch({ type: "LOCATION_UPDATED", rawLocation: location, location });
+      storeLocation(location);
+      setUserSource(location, stateRef.current.travelMode, true);
+    }).catch((error) => dispatch({ type: "LOCATION_ERROR", error, fatal: error.code === "location-denied" || error.code === "location-unsupported" }));
+  }, [mapReady, setUserSource]);
 
-  const buildPreviewRoute = useCallback((mode?: TravelMode) => {
-    const state = navigationStateRef.current;
-    const destination = state.destination;
+  const buildPreview = useCallback(async () => {
+    const current = stateRef.current;
+    if (!current.destination || navigating) return;
     const origin = currentOrigin();
+    if (!origin) return;
+    routeAbortRef.current?.abort();
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    const requestId = Date.now();
+    dispatch({ type: "BUILD_ROUTE_START", requestId });
+    try {
+      const routes = await buildRoute({ origin, destination: current.destination.coordinates, mode: current.travelMode, waypoints: current.waypoints.slice(0, MAX_WAYPOINTS).map((item) => item.coordinates), accessToken: token, signal: controller.signal, language });
+      dispatch({ type: "BUILD_ROUTE_SUCCESS", requestId, routes });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const network = error instanceof TypeError || (error instanceof Error && error.message.includes("network"));
+      dispatch({ type: "BUILD_ROUTE_ERROR", requestId, error: { code: network ? "network" : "route-not-found", message: network ? NAVIGATION_ERRORS.network : NAVIGATION_ERRORS.routeNotFound } });
+    }
+  }, [currentOrigin, language, navigating, token]);
 
-    if (!destination) return;
-    if (!origin) {
-      dispatchNavigation({ type: "LOCATION_ERROR", error: { code: "no-location", message: NAVIGATION_ERRORS.noLocation } });
-      requestInitialLocation();
+  useEffect(() => { if (state.destination && !navigating) void buildPreview(); }, [state.destination, state.origin, state.travelMode, state.waypoints, state.userLocation, navigating, buildPreview]);
+  useEffect(() => {
+    if (!mapReady || state.status !== "route-preview" || !activeRoute || !mapRef.current) return;
+    cameraRef.current.fitRoutePreview(mapRef.current, previewGeometry(state.routes), viewport);
+  }, [activeRoute, mapReady, state.routes, state.status, viewport]);
+
+  const performReroute = useCallback(async (location: UserLocation) => {
+    const current = stateRef.current;
+    if (!current.destination) return;
+    rerouteAbortRef.current?.abort();
+    const controller = new AbortController();
+    rerouteAbortRef.current = controller;
+    const requestId = Date.now();
+    dispatch({ type: "REROUTE_START", requestId, timestamp: Date.now() });
+    try {
+      const routes = await buildRoute({ origin: location, destination: current.destination.coordinates, mode: current.travelMode, waypoints: current.waypoints.map((item) => item.coordinates), accessToken: token, signal: controller.signal, language });
+      dispatch({ type: "REROUTE_SUCCESS", requestId, routes });
+    } catch {
+      if (!controller.signal.aborted) dispatch({ type: "REROUTE_ERROR", requestId, error: { code: "network", message: NAVIGATION_ERRORS.rerouteFailed } });
+    }
+  }, [language, token]);
+
+  const processLocation = useCallback((rawLocation: UserLocation, location: UserLocation, intervalMs: number) => {
+    const current = stateRef.current;
+    const route = selectedRoute(current);
+    setLastGpsInterval(intervalMs);
+    storeLocation(location);
+    if (!route || !current.destination) {
+      dispatch({ type: "LOCATION_UPDATED", rawLocation, location });
+      setUserSource(location, current.travelMode, true);
       return;
     }
-
-    routeRequestRef.current?.abort();
-    const controller = new AbortController();
-    routeRequestRef.current = controller;
-    const requestId = Date.now();
-    dispatchNavigation({ type: "BUILD_ROUTE_START", requestId });
-
-    buildRoute({
-      origin,
-      destination: destination.coordinates,
-      mode: mode || state.travelMode,
-      waypoints: state.waypoints.filter((waypoint) => waypoint.type === "stop").slice(0, MAX_WAYPOINTS).map((waypoint) => waypoint.coordinates),
-      accessToken: token,
-      signal: controller.signal,
-    })
-      .then((routes) => dispatchNavigation({ type: "BUILD_ROUTE_SUCCESS", requestId, routes }))
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        if (process.env.NODE_ENV === "development") console.warn("Directions error", error);
-        dispatchNavigation({
-          type: "BUILD_ROUTE_ERROR",
-          requestId,
-          error: { code: error instanceof Error && error.message.includes("network") ? "network" : "route-not-found", message: error instanceof Error && error.message.includes("network") ? NAVIGATION_ERRORS.network : NAVIGATION_ERRORS.routeNotFound },
-        });
+    const now = performance.now();
+    if (now - lastProgressAtRef.current < UI_PROGRESS_INTERVAL_BY_MODE[current.travelMode]) {
+      interpolationRef.current.setTarget(location, intervalMs, (displayed) => {
+        setUserSource(displayed, current.travelMode);
+        const rendered = displayedLocationRef.current ?? displayed;
+        if (mapRef.current) cameraRef.current.followNavigation(mapRef.current, rendered, current.travelMode, viewport, current.progress?.distanceToNextManeuver ?? null);
       });
-  }, [currentOrigin, requestInitialLocation, token]);
-
-  useEffect(() => {
-    const state = navigationStateRef.current;
-    if (!state.destination) return;
-    if (state.status === "navigating" || state.status === "rerouting" || state.status === "arrived") return;
-    buildPreviewRoute();
-  }, [navigationState.destination, navigationState.origin, navigationState.travelMode, navigationState.waypoints, navigationState.userLocation, buildPreviewRoute]);
-
-  useEffect(() => {
-    if (navigationState.status !== "route-preview" || !activeRoute) return;
-    fitRouteInView(activeRoute.geometry, true);
-  }, [activeRoute, fitRouteInView, navigationState.status]);
-
-  const performReroute = useCallback((location: NavigationUserLocation) => {
-    const state = navigationStateRef.current;
-    if (!state.destination) return;
-    rerouteRequestRef.current?.abort();
-    const controller = new AbortController();
-    rerouteRequestRef.current = controller;
-    const requestId = Date.now();
-    dispatchNavigation({ type: "REROUTE_START", requestId, timestamp: Date.now() });
-    buildRoute({
-      origin: location,
-      destination: state.destination.coordinates,
-      mode: state.travelMode,
-      waypoints: state.waypoints.filter((waypoint) => waypoint.type === "stop").map((waypoint) => waypoint.coordinates),
-      accessToken: token,
-      signal: controller.signal,
-    })
-      .then((routes) => dispatchNavigation({ type: "REROUTE_SUCCESS", requestId, routes }))
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        if (process.env.NODE_ENV === "development") console.warn("Reroute error", error);
-        dispatchNavigation({
-          type: "REROUTE_ERROR",
-          requestId,
-          error: { code: "network", message: NAVIGATION_ERRORS.rerouteFailed },
-        });
-      });
-  }, [token]);
-
-  const handleNavigationLocation = useCallback((location: NavigationUserLocation) => {
-    const state = navigationStateRef.current;
-    dispatchNavigation({ type: "LOCATION_UPDATED", location, isGpsWeak: false });
-    storeUserLocation({ coordinates: toLngLat(location), timestamp: location.timestamp });
-
-    const route = selectedRoute(state);
-    if (!route || !state.destination) {
-      updateNavigationSources({ ...state, userLocation: location });
       return;
     }
-
-    const progress = calculateRouteProgress(route, location, state.travelMode);
-    const offRouteCount = isOffRoute(progress, state.travelMode, location.accuracy) ? state.offRouteCount + 1 : 0;
-    const arrivalCount = isArrived(progress, state.destination.coordinates, location, location.accuracy) ? state.arrivalCount + 1 : 0;
-    const nextState = { ...state, userLocation: location, progress, offRouteCount, arrivalCount };
-    dispatchNavigation({ type: "UPDATE_PROGRESS", progress, offRouteCount, arrivalCount });
-    updateNavigationSources(nextState);
-
+    lastProgressAtRef.current = now;
+    const heading = (location.heading === null || (location.speed ?? 0) < 1.2) && deviceHeadingRef.current !== null ? deviceHeadingRef.current : location.heading;
+    const qualityLocation = { ...location, heading };
+    const progress = calculateRouteProgress(route, qualityLocation, current.travelMode, current.progress);
+    const speedBased = qualityLocation.speed && qualityLocation.speed > 0.8 ? progress.remainingDistance / qualityLocation.speed : null;
+    progress.remainingDuration = smoothRemainingDuration(current.progress?.remainingDuration ?? null, progress.remainingDuration, speedBased);
+    const offRouteCount = updateOffRouteCount(progress, current.travelMode, location.accuracy, current.offRouteCount);
+    const arrivalCount = isArrived(progress, current.destination.coordinates, location, location.accuracy) ? current.arrivalCount + 1 : 0;
+    const canSnap = current.status === "navigating" && offRouteCount === 0 && location.accuracy <= 60 && progress.distanceFromRoute <= Math.max(28, location.accuracy);
+    const target = { ...qualityLocation, ...(canSnap ? progress.snappedLocation : {}) };
+    const next = { ...current, rawLocation, userLocation: target, progress, offRouteCount, arrivalCount };
+    dispatch({ type: "LOCATION_UPDATED", rawLocation, location: target });
+    dispatch({ type: "UPDATE_PROGRESS", progress, offRouteCount, arrivalCount });
+    setRouteSource(next);
+    interpolationRef.current.setTarget(target, intervalMs, (displayed) => {
+      setUserSource(displayed, current.travelMode);
+      const rendered = displayedLocationRef.current ?? displayed;
+      if (mapRef.current) cameraRef.current.followNavigation(mapRef.current, rendered, current.travelMode, viewport, progress.distanceToNextManeuver);
+    });
     if (arrivalCount >= ARRIVAL_CONFIRMATIONS) {
-      dispatchNavigation({ type: "ARRIVE" });
-      geolocationServiceRef.current.stopWatching();
-      return;
+      dispatch({ type: "ARRIVE" });
+      geolocationRef.current.stopWatching();
+    } else if (offRouteCount >= OFF_ROUTE_CONFIRMATIONS && shouldReroute(next, location)) {
+      void performReroute(location);
     }
+  }, [performReroute, setRouteSource, setUserSource, viewport]);
 
-    if (offRouteCount >= OFF_ROUTE_CONFIRMATIONS && shouldReroute(nextState, location)) {
-      performReroute(location);
-      return;
-    }
-
-    if (mapRef.current) {
-      suppressCameraEventsRef.current = true;
-      cameraControllerRef.current.followUser(mapRef.current, location, state.cameraMode);
-      window.setTimeout(() => {
-        suppressCameraEventsRef.current = false;
-      }, 750);
-    }
-  }, [performReroute, updateNavigationSources]);
+  const requestCompass = useCallback(async () => {
+    const granted = await headingServiceRef.current.request((heading) => { deviceHeadingRef.current = heading; setDeviceHeading(heading); });
+    if (!granted) dispatch({ type: "LOCATION_ERROR", error: { code: "orientation-denied", message: NAVIGATION_ERRORS.orientationDenied } });
+  }, []);
 
   const startNavigation = useCallback(() => {
-    const state = navigationStateRef.current;
-    const route = selectedRoute(state);
+    const current = stateRef.current;
     const origin = currentOrigin();
-
-    if (!route || !state.destination) {
-      buildPreviewRoute();
-      return;
-    }
-
-    if (!origin) {
-      dispatchNavigation({ type: "LOCATION_ERROR", error: { code: "no-location", message: NAVIGATION_ERRORS.noLocation } });
-      requestInitialLocation();
-      return;
-    }
-
-    dispatchNavigation({ type: "START_NAVIGATION" });
-    if (mapRef.current) {
-      suppressCameraEventsRef.current = true;
-      cameraControllerRef.current.centerOnUser(mapRef.current, origin, origin.heading);
-      window.setTimeout(() => {
-        suppressCameraEventsRef.current = false;
-      }, 800);
-    }
-
-    geolocationServiceRef.current.startWatching(
-      (result) => {
-        if (result.location) {
-          handleNavigationLocation(result.location);
-          return;
-        }
-        if (result.rejectedReason === "weak-gps") {
-          dispatchNavigation({ type: "LOCATION_UPDATED", location: navigationStateRef.current.userLocation || origin, isGpsWeak: true });
-        }
-      },
-      (error) => dispatchNavigation({ type: "LOCATION_ERROR", error }),
-    );
-  }, [buildPreviewRoute, currentOrigin, handleNavigationLocation, requestInitialLocation]);
+    if (!selectedRoute(current) || !origin) return;
+    dispatch({ type: "START_NAVIGATION" });
+    setRouteSource({ ...current, status: "navigating" }, true);
+    cameraRef.current.setFreeCamera(false);
+    if (mapRef.current) cameraRef.current.recenter(mapRef.current, origin, current.travelMode, viewport);
+    void requestCompass();
+    geolocationRef.current.startWatching(current.travelMode, (result) => {
+      if (result.location) processLocation(result.rawLocation, result.location, result.intervalMs);
+      else if (result.rejectedReason === "weak-gps") dispatch({ type: "LOCATION_UPDATED", rawLocation: result.rawLocation, location: stateRef.current.userLocation || origin, isGpsWeak: true });
+    }, (error) => dispatch({ type: "LOCATION_ERROR", error }));
+  }, [currentOrigin, processLocation, requestCompass, setRouteSource, viewport]);
 
   const stopNavigation = useCallback(() => {
-    geolocationServiceRef.current.stopWatching();
-    routeRequestRef.current?.abort();
-    rerouteRequestRef.current?.abort();
-    if (freeCameraReturnRef.current) {
-      window.clearTimeout(freeCameraReturnRef.current);
-      freeCameraReturnRef.current = null;
+    geolocationRef.current.stopWatching();
+    interpolationRef.current.stop();
+    routeAbortRef.current?.abort();
+    rerouteAbortRef.current?.abort();
+    if (simulationTimerRef.current !== null) window.clearInterval(simulationTimerRef.current);
+    simulationTimerRef.current = null;
+    dispatch({ type: "STOP_NAVIGATION" });
+  }, []);
+
+  useEffect(() => () => { geolocationRef.current.reset(); interpolationRef.current.stop(); headingServiceRef.current.stop(); routeAbortRef.current?.abort(); rerouteAbortRef.current?.abort(); if (simulationTimerRef.current !== null) window.clearInterval(simulationTimerRef.current); if (placePanelCloseTimerRef.current !== null) window.clearTimeout(placePanelCloseTimerRef.current); }, []);
+
+  const closePlacePanel = useCallback(() => {
+    if (!selected || placePanelClosing) return;
+    setDetailMode(null);
+    if (selectedOpenedAtRef.current?.id === selected.id) {
+      trackAnalytics("place_close", { placeId: selected.id, language, durationSeconds: (Date.now() - selectedOpenedAtRef.current.at) / 1000 });
+      selectedOpenedAtRef.current = null;
     }
-    dispatchNavigation({ type: "STOP_NAVIGATION" });
-    setOriginSuggestions([]);
-    setIsOriginFocused(false);
-  }, []);
-
-  const selectOriginSuggestion = useCallback((suggestion: OriginSuggestion) => {
-    dispatchNavigation({
-      type: "SET_ORIGIN",
-      origin: {
-        id: suggestion.id,
-        title: suggestion.title,
-        coordinates: suggestion.coordinates,
-        type: "origin",
-      },
-    });
-    setOriginQuery(suggestion.title);
-    setOriginSuggestions([]);
-    setIsOriginFocused(false);
-  }, []);
-
-  const addWaypointFromSelected = useCallback((place: Place) => {
-    const destination = placeToDestination(place);
-    const state = navigationStateRef.current;
-    if (!state.destination) {
-      dispatchNavigation({ type: "SET_DESTINATION", destination });
+    setPlacePanelClosing(true);
+    placePanelCloseTimerRef.current = window.setTimeout(() => {
       setSelected(null);
+      setPlacePanelClosing(false);
+      placePanelCloseTimerRef.current = null;
+      if (window.location.pathname.startsWith("/p/")) window.history.replaceState({}, "", "/");
+    }, PLACE_PANEL_ANIMATION_MS);
+  }, [language, placePanelClosing, selected]);
+
+  const selectPlace = (place: Place) => {
+    if (placePanelCloseTimerRef.current !== null) window.clearTimeout(placePanelCloseTimerRef.current);
+    placePanelCloseTimerRef.current = null;
+    setPlacePanelClosing(false);
+    setDetailMode(null);
+    if (stateRef.current.destination && !navigating) dispatch({ type: "SET_DESTINATION", destination: destination(place) });
+    else {
+      setSelected(place);
+      selectedOpenedAtRef.current = { id: place.id, at: Date.now() };
+      trackAnalytics("place_open", { placeId: place.id, language });
+      const nextPath = `/p/${placeSlug(place)}`;
+      if (window.location.pathname !== nextPath) window.history.pushState({ placeId: place.id }, "", nextPath);
+      mapRef.current?.easeTo({
+        center: place.coordinates,
+        zoom: Math.max(mapRef.current.getZoom(), 9),
+        offset: viewport.layoutMode === "desktop" ? [Math.min(280, viewport.width * 0.2), 0] : [0, -Math.min(180, viewport.height * 0.18)],
+        duration: 500,
+      });
+    }
+  };
+  const toggleFavorite = (place: Place) => { trackAnalytics("favorite_click", { placeId: place.id, language }); setFavoriteIds((ids) => ids.includes(place.id) ? ids.filter((id) => id !== place.id) : [...ids, place.id]); };
+  const chooseDestination = (place: Place) => {
+    trackAnalytics("route_click", { placeId: place.id, language });
+    if (selectedOpenedAtRef.current?.id === place.id) trackAnalytics("place_close", { placeId: place.id, language, durationSeconds: (Date.now() - selectedOpenedAtRef.current.at) / 1000 });
+    selectedOpenedAtRef.current = null;
+    dispatch({ type: "SET_DESTINATION", destination: destination(place) }); setSelected(null); setDetailMode(null);
+  };
+  const addWaypoint = (place: Place) => {
+    const item = destination(place);
+    if (!stateRef.current.destination) return chooseDestination(place);
+    const waypoint: RouteWaypoint = { id: item.id, title: item.title, coordinates: item.coordinates, type: "stop" };
+    dispatch({ type: "SET_WAYPOINTS", waypoints: [...stateRef.current.waypoints.filter((point) => point.id !== waypoint.id), waypoint].slice(0, MAX_WAYPOINTS) });
+    setSelected(null);
+  };
+
+  const recenter = () => {
+    const location = stateRef.current.userLocation;
+    if (!mapRef.current || !location) return;
+    dispatch({ type: "SET_CAMERA_MODE", cameraMode: "follow-user" });
+    cameraRef.current.recenter(mapRef.current, location, stateRef.current.travelMode, viewport);
+  };
+
+  const simulate = (action: "start" | "pause" | "forward" | "off-route" | "weak-gps" | "arrival") => {
+    if (!activeRoute) return;
+    if (action === "pause") { if (simulationTimerRef.current !== null) window.clearInterval(simulationTimerRef.current); simulationTimerRef.current = null; return; }
+    if (action === "start") {
+      geolocationRef.current.stopWatching();
+      if (stateRef.current.status !== "navigating") dispatch({ type: "START_NAVIGATION" });
+      if (simulationTimerRef.current !== null) window.clearInterval(simulationTimerRef.current);
+      simulationTimerRef.current = window.setInterval(() => {
+        const route = selectedRoute(stateRef.current);
+        if (!route) return;
+        const coordinate = route.geometry.coordinates[Math.min(++simulationIndexRef.current, route.geometry.coordinates.length - 1)] as [number, number];
+        const simulated: UserLocation = { ...fromLngLat(coordinate), accuracy: 8, speed: 8 * simulationSpeedRef.current, heading: 45, timestamp: Date.now() };
+        processLocation(simulated, simulated, Math.round(800 / simulationSpeedRef.current));
+        if (simulationIndexRef.current >= route.geometry.coordinates.length - 1 && simulationTimerRef.current !== null) { window.clearInterval(simulationTimerRef.current); simulationTimerRef.current = null; }
+      }, Math.max(100, 800 / simulationSpeedRef.current));
       return;
     }
+    if (action === "weak-gps") return dispatch({ type: "LOCATION_UPDATED", location: stateRef.current.userLocation || { longitude: 44.5, latitude: 40.18, accuracy: 140, heading: null, speed: 0, timestamp: Date.now() }, isGpsWeak: true });
+    const coordinates = action === "arrival" ? activeRoute.geometry.coordinates.at(-1)! : activeRoute.geometry.coordinates[Math.min(++simulationIndexRef.current, activeRoute.geometry.coordinates.length - 1)];
+    const location: UserLocation = { ...fromLngLat(coordinates as [number, number]), accuracy: 8, speed: 8, heading: 45, timestamp: Date.now() };
+    if (action === "off-route") location.latitude += 0.002;
+    processLocation(location, location, 700);
+  };
 
-    const nextWaypoint: RouteWaypoint = { ...destinationToWaypoint(destination), type: "stop" };
-    dispatchNavigation({
-      type: "SET_WAYPOINTS",
-      waypoints: [...state.waypoints.filter((waypoint) => waypoint.id !== nextWaypoint.id), nextWaypoint].slice(0, MAX_WAYPOINTS),
-    });
-    setSelected(null);
-  }, []);
+  const debugSnapshot: NavigationDebugSnapshot = { rawLocation: state.rawLocation, displayLocation: state.userLocation, snappedLocation: state.progress?.snappedLocation || null, deviceHeading, distanceFromRoute: state.progress?.distanceFromRoute ?? null, routeProgress: state.progress?.progress ?? null, stepIndex: state.progress?.currentStepIndex || 0, cameraMode: state.cameraMode, viewport, lastGpsInterval };
+  const selectedPhotos = selected ? placePhotos(selected) : [];
+  const panelGalleryPhotos = selectedPhotos;
 
-  return (
-    <main className="passport-map-shell">
-      <div ref={mapContainerRef} className="passport-map" aria-label="Travel Passport Armenia map" />
+  return <main ref={shellRef} className={`passport-map-shell layout-${viewport.layoutMode} ${navigating ? "is-navigating" : ""}`}>
+    {token ? <MapCanvas token={token} placesData={mapPlaces} navigationMode={navigating} capabilityProfile={capabilityProfile} onReady={(map) => { mapRef.current = map; setMapReady(true); }} onPlace={(id) => { const place = places.find((item) => item.id === id); if (place) selectPlace(place); }} onManualCameraStart={() => { if (selected) closePlacePanel(); if (stateRef.current.status === "navigating") cameraRef.current.setFreeCamera(true); }} onManualCameraEnd={() => { const current = stateRef.current; if (current.status !== "navigating" || !current.userLocation || !mapRef.current) return; cameraRef.current.setFreeCamera(false); dispatch({ type: "SET_CAMERA_MODE", cameraMode: "follow-user" }); cameraRef.current.recenter(mapRef.current, displayedLocationRef.current ?? current.userLocation, current.travelMode, viewport); }} onError={setMapError} /> : <div className="passport-map" />}
 
-      {!hasToken || mapError ? (
-        <section className="token-panel" aria-live="polite">
-          <p className="token-kicker">Mapbox API</p>
-          <h1>Добавьте токен, чтобы открыть карту Армении</h1>
-          <p>{mapError || "Вставьте токен в .env и перезапустите сайт."}</p>
-        </section>
-      ) : null}
+    {!token || mapError ? <section className="token-panel" aria-live="polite"><p className="token-kicker">Mapbox API</p><h1>Карта временно недоступна</h1><p>{!token ? "Добавьте NEXT_PUBLIC_MAPBOX_TOKEN в .env" : mapError}</p></section> : null}
 
-      {!isRouteUiActive ? (
-      <header className="map-topbar">
-        <div className="topbar-left">
-        </div>
-
-        <label className="search-control">
-          <span aria-hidden="true">⌕</span>
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="поиск"
-            aria-label="Search Armenia places"
-          />
+    {!routeUi ? <header className="map-topbar">
+      <label className="search-control"><span aria-hidden="true">⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t(language, "search")} aria-label={t(language, "searchPlaces")} /></label>
+      <div className="filter-bar">
+        <label className="language-control" title={t(language, "language")}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.6 2.5 4 5.5 4 9s-1.4 6.5-4 9c-2.6-2.5-4-5.5-4-9s1.4-6.5 4-9Z" /></svg>
+          <select id="language-select" value={language} onChange={(event) => setLanguage(event.target.value as Language)} aria-label={t(language, "language")}>{[{ value: "ru", label: "Русский" }, { value: "en", label: "English" }, { value: "hy", label: "Հայերեն" }].map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
         </label>
+        <nav className="filter-row" aria-label={t(language, "all")}><button className={activeCategory === "all" ? "filter-pill active" : "filter-pill"} type="button" onClick={() => setActiveCategory("all")}>{t(language, "all")}</button>{(["buy", "stamp", "sticker", "point"] as PlaceCategory[]).map((category) => <button key={category} className={activeCategory === category ? "filter-pill active" : "filter-pill"} type="button" onClick={() => setActiveCategory(category)}>{categoryLabel(language, category)}</button>)}{favoriteIds.length ? <button className={activeCategory === "favorites" ? "filter-pill active favorite-filter" : "filter-pill favorite-filter"} type="button" onClick={() => setActiveCategory("favorites")} aria-label={t(language, "favorite")}>♡ {t(language, "favorite")}</button> : null}</nav>
+      </div>
+    </header> : null}
 
-        <nav className="filter-row" aria-label="Map filters">
-          <button
-            className={activeCategory === "all" ? "filter-pill active" : "filter-pill"}
-            type="button"
-            onClick={() => setActiveCategory("all")}
-          >
-            Показать все
-          </button>
-          {(Object.keys(categoryLabels) as PlaceCategory[]).map((category) => (
-            <button
-              key={category}
-              className={activeCategory === category ? "filter-pill active" : "filter-pill"}
-              type="button"
-              onClick={() => setActiveCategory(category)}
-            >
-              {categoryLabels[category]}
-            </button>
-          ))}
-        </nav>
-      </header>
-      ) : null}
+    {state.destination && !navigating ? <RoutePlanner
+      ref={viewport.layoutMode === "desktop" ? sidebarRef : bottomOverlayRef}
+      state={state}
+      language={language}
+      activeRoute={activeRoute}
+      layoutMode={viewport.layoutMode}
+      originQuery={originQuery}
+      originSuggestions={originSuggestions}
+      originFocused={originFocused}
+      onOriginFocus={setOriginFocused}
+      onOriginQuery={(value) => { setOriginQuery(value); if (value === t(language, "gps")) dispatch({ type: "SET_ORIGIN", origin: null }); }}
+      onOriginSuggestion={(id) => { const suggestion = originSuggestions.find((item) => item.id === id); if (!suggestion) return; dispatch({ type: "SET_ORIGIN", origin: { id: suggestion.id, title: suggestion.title, coordinates: suggestion.coordinates, type: "origin" } }); setOriginQuery(suggestion.title); setOriginFocused(false); setOriginSuggestions([]); }}
+      onUseGpsOrigin={() => { dispatch({ type: "SET_ORIGIN", origin: null }); setOriginQuery(t(language, "gps")); setOriginFocused(false); setOriginSuggestions([]); }}
+      onRemoveWaypoint={(id) => dispatch({ type: "SET_WAYPOINTS", waypoints: state.waypoints.filter((item) => item.id !== id) })}
+      onMode={(mode: TravelMode) => dispatch({ type: "SET_TRAVEL_MODE", mode })}
+      onSelectRoute={(index) => dispatch({ type: "SELECT_ROUTE", index })}
+      onStart={startNavigation}
+      onClose={stopNavigation}
+    /> : null}
+    {navigating && activeRoute ? <ActiveNavigation state={state} route={activeRoute} layoutMode={viewport.layoutMode} language={language} onStop={stopNavigation} onRecenter={recenter} onCompass={requestCompass} topRef={topOverlayRef} bottomRef={bottomOverlayRef} sidebarRef={sidebarRef} /> : null}
+    {state.transientMessage ? <div className="navigation-status" role="status" aria-live="polite">{state.transientMessage}</div> : null}
+    {state.status === "arrived" ? <section className="arrival-panel" aria-live="polite"><h2>{t(language, "arrived")}</h2><p>{state.destination?.title}</p><div><button type="button" onClick={stopNavigation}>{t(language, "finish")}</button><button type="button" onClick={() => { const place = places.find((item) => String(item.id) === state.destination?.id); stopNavigation(); if (place) setSelected(place); }}>{t(language, "openPlace")}</button><button type="button" onClick={stopNavigation}>{t(language, "returnMap")}</button></div></section> : null}
 
-      {navigationState.status === "navigating" && activeRoute ? (
-        <section className="navigation-instruction" aria-live="polite">
-          <span className={`instruction-icon ${travelModeIconClass[navigationState.travelMode]}`} aria-hidden="true" />
-          <div>
-            <small>{navigationState.progress ? formatDistance(navigationState.progress.distanceToNextManeuver) : "Сейчас"}</small>
-            <strong>{activeRoute.steps[navigationState.progress?.currentStepIndex || 0]?.instruction || "Продолжайте движение"}</strong>
-            {activeRoute.steps[navigationState.progress?.currentStepIndex || 0]?.name ? (
-              <span>{activeRoute.steps[navigationState.progress?.currentStepIndex || 0]?.name}</span>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-
-      {isFreeNavigationPanelVisible && activeRoute ? (
-        <section className="navigation-free-panel" aria-live="polite">
-          <div>
-            <small>Осталось</small>
-            <strong>{navigationState.progress ? formatDuration(navigationState.progress.remainingDuration) : formatDuration(activeRoute.duration)}</strong>
-          </div>
-          <div>
-            <small>Дистанция</small>
-            <strong>{navigationState.progress ? formatDistance(navigationState.progress.remainingDistance) : formatDistance(activeRoute.distance)}</strong>
-          </div>
-          <button className="route-start" type="button" onClick={centerNavigationCamera}>
-            Центр
-          </button>
-          <button
-            className="route-reset"
-            type="button"
-            onClick={() => {
-              if (!activeRoute) return;
-              fitRouteInView(navigationState.progress?.remainingGeometry || activeRoute.geometry, false);
-            }}
-          >
-            Обзор
-          </button>
-          <button className="route-reset" type="button" onClick={stopNavigation}>
-            Выйти
-          </button>
-        </section>
-      ) : null}
-
-      {isPreviewPanelVisible ? (
-        <aside className={navigationState.status === "navigating" || navigationState.status === "rerouting" ? "route-panel navigating" : "route-panel"} aria-live="polite">
-          <div className="route-panel-head">
-            <div>
-              <span className="route-kicker">Маршрут</span>
-              <h2>В путь</h2>
-            </div>
-            <button className="route-close" type="button" onClick={stopNavigation} aria-label="Close route panel">
-              ×
-            </button>
-          </div>
-
-          <div className="route-mode-grid" aria-label="Travel mode">
-            {(Object.keys(TRAVEL_MODE_LABELS) as TravelMode[]).map((mode) => (
-              <button
-                key={mode}
-                className={navigationState.travelMode === mode ? "route-mode active" : "route-mode"}
-                type="button"
-                onClick={() => dispatchNavigation({ type: "SET_TRAVEL_MODE", mode })}
-                disabled={navigationState.status === "navigating" || navigationState.status === "rerouting"}
-              >
-                <span className={`route-mode-icon ${travelModeIconClass[mode]}`} aria-hidden="true" />
-                {TRAVEL_MODE_LABELS[mode]}
-              </button>
-            ))}
-          </div>
-
-          <div className="route-stop-list">
-            <div className="route-stop origin">
-              <span className="route-stop-dot" aria-hidden="true">●</span>
-              <div>
-                <input
-                  value={originQuery}
-                  onFocus={() => setIsOriginFocused(true)}
-                  onChange={(event) => {
-                    setOriginQuery(event.target.value);
-                    if (event.target.value === "Моё местоположение") {
-                      dispatchNavigation({ type: "SET_ORIGIN", origin: null });
-                    }
-                  }}
-                  placeholder="Откуда"
-                  aria-label="Точка отправления"
-                />
-              </div>
-            </div>
-
-            {isOriginFocused ? (
-              <div className="origin-suggestions">
-                <button
-                  type="button"
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    dispatchNavigation({ type: "SET_ORIGIN", origin: null });
-                    setOriginQuery("Моё местоположение");
-                    setOriginSuggestions([]);
-                    setIsOriginFocused(false);
-                  }}
-                >
-                  <strong>Моё местоположение</strong>
-                  <span>Использовать GPS</span>
-                </button>
-                {originSuggestions.map((suggestion) => (
-                  <button
-                    type="button"
-                    key={suggestion.id}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      selectOriginSuggestion(suggestion);
-                    }}
-                  >
-                    <strong>{suggestion.title}</strong>
-                    <span>{suggestion.subtitle}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            {navigationState.waypoints.map((waypoint, index) => (
-              <div className="route-stop" key={waypoint.id}>
-                <span className="route-stop-dot" aria-hidden="true">{index + 1}</span>
-                <div>
-                  <small>Промежуточная точка</small>
-                  <strong>{waypoint.title}</strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dispatchNavigation({ type: "SET_WAYPOINTS", waypoints: navigationState.waypoints.filter((item) => item.id !== waypoint.id) })}
-                  aria-label={`Remove ${waypoint.title}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-
-            {navigationState.destination ? (
-              <div className="route-stop destination">
-                <span className="route-stop-dot" aria-hidden="true">◎</span>
-                <div>
-                  <input value={navigationState.destination.title} readOnly aria-label="Пункт назначения" />
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="route-meta-row">
-            <button type="button">Параметры ▾</button>
-            <span>{navigationState.status === "navigating" ? "В пути" : "Отправление сейчас"}</span>
-          </div>
-
-          <div className="route-stats">
-            <div>
-              <small>{navigationState.status === "navigating" ? "Осталось" : "Время"}</small>
-              <strong>
-                {navigationState.status === "building-route" || navigationState.status === "rerouting"
-                  ? "..."
-                  : navigationState.progress
-                    ? formatDuration(navigationState.progress.remainingDuration)
-                    : activeRoute
-                      ? formatDuration(activeRoute.duration)
-                      : "—"}
-              </strong>
-            </div>
-            <div>
-              <small>Дистанция</small>
-              <strong>
-                {navigationState.status === "building-route" || navigationState.status === "rerouting"
-                  ? "..."
-                  : navigationState.progress
-                    ? formatDistance(navigationState.progress.remainingDistance)
-                    : activeRoute
-                      ? formatDistance(activeRoute.distance)
-                      : "—"}
-              </strong>
-            </div>
-          </div>
-
-          {activeRoute && navigationState.status !== "navigating" ? (
-            <div className="route-variants" aria-label="Route variants">
-              {navigationState.routes.map((route, index) => (
-                <button
-                  key={route.id}
-                  className={index === navigationState.selectedRouteIndex ? "route-variant active" : "route-variant"}
-                  type="button"
-                  onClick={() => dispatchNavigation({ type: "SELECT_ROUTE", index })}
-                >
-                  <strong>{formatDuration(route.duration)}</strong>
-                  <span>{formatDistance(route.distance)} · {route.label}</span>
-                  <em>Прибытие {formatEta(route.duration)}</em>
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {navigationState.error ? <p className="route-message">{navigationState.error.message}</p> : null}
-          {navigationState.isGpsWeak ? <p className="route-message">Слабый GPS: ждём более точные координаты перед перестроением.</p> : null}
-          {navigationState.status === "arrived" ? <p className="route-arrived">Вы прибыли в пункт назначения. Можно закрыть маршрут и открыть карточку точки.</p> : null}
-
-          <div className="route-actions">
-            {navigationState.status === "navigating" || navigationState.status === "rerouting" ? (
-              <>
-                <button className="route-start" type="button" onClick={() => dispatchNavigation({ type: "SET_CAMERA_MODE", cameraMode: "follow-heading" })}>
-                  Центр
-                </button>
-                <button
-                  className="route-reset"
-                  type="button"
-                  onClick={() => {
-                    if (!activeRoute) return;
-                    fitRouteInView(activeRoute.geometry, false);
-                  }}
-                >
-                  Обзор
-                </button>
-                <button className="route-reset" type="button" onClick={stopNavigation}>
-                  Завершить
-                </button>
-              </>
-            ) : (
-              <>
-                <button className="route-start" type="button" onClick={startNavigation} disabled={!activeRoute || navigationState.status === "building-route"}>
-                  Начать
-                </button>
-                <button className="route-reset" type="button" onClick={stopNavigation}>
-                  Закрыть
-                </button>
-              </>
-            )}
-          </div>
-        </aside>
-      ) : null}
-
-      {selected ? (
-        <section className="place-panel" aria-live="polite">
-          <div className="panel-photo-wrap">
-            <img className="panel-photo-blur" src={placePhotos(selected)[0].url} alt="" aria-hidden="true" />
-            <img className="panel-photo" src={placePhotos(selected)[0].url} alt={selected.title} />
-            <button className="panel-close" type="button" onClick={() => setSelected(null)} aria-label="Close">
-              ×
-            </button>
-            <a className="panel-share" href={googleMapsUrl(selected)} target="_blank" rel="noreferrer" aria-label="Open in Google Maps">
-              ↗
-            </a>
-          </div>
-
-          <div className="panel-content">
-            <div className="panel-kicker">
-              <span className="flag-dot">🇦🇲</span>
-              <span>{selected.region}</span>
-            </div>
-            <h2>{selected.title}</h2>
-            <p className="panel-subtitle">{categoryLabels[selected.category]}</p>
-
-            <div className="panel-actions" aria-label="Place actions">
-              <button className="primary-action" type="button" onClick={() => selectDestination(selected)}>
-                <span aria-hidden="true">➜</span>
-                Построить маршрут
-              </button>
-              <button className="soft-action" type="button" onClick={() => addWaypointFromSelected(selected)}>
-                <span aria-hidden="true">＋</span>
-                Точка
-              </button>
-            </div>
-
-            <p className="panel-description">{selected.description}</p>
-
-            <div className="quick-grid">
-              <div className="quick-item">
-                <span className="quick-icon" aria-hidden="true">◷</span>
-                <small>Работает</small>
-                <strong>{placeHours(selected)}</strong>
-              </div>
-              <div className="quick-item">
-                <span className="quick-icon" aria-hidden="true">◎</span>
-                <small>Лучшее время</small>
-                <strong>{placeBestTime(selected)}</strong>
-              </div>
-            </div>
-
-            <div className="photo-strip" aria-label="Place photos">
-              {placePhotos(selected).slice(1, 3).map((photo, index) => (
-                <article className="photo-card" key={`${photo.url}-${index}`}>
-                  <span className={index === 0 ? "photo-label hot" : "photo-label dark"}>{photo.label}</span>
-                  <img src={photo.url} alt={photo.label} />
-                  <span className="photo-arrow" aria-hidden="true">›</span>
-                </article>
-              ))}
-            </div>
-
-            <div className="insight-grid">
-              <div className="insight-item">
-                <span className="insight-icon bars" aria-hidden="true">▁▃▅▇</span>
-                <small>Популярность</small>
-                <strong>Часто посещают</strong>
-              </div>
-              <div className="insight-item">
-                <span className="insight-icon sun" aria-hidden="true">☼</span>
-                <small>Средняя погода</small>
-                <strong>24°C летом</strong>
-              </div>
-            </div>
-
-            <div className="detail-list">
-              <div className="detail-row">
-                <span className="detail-icon" aria-hidden="true">⌖</span>
-                <div>
-                  <strong>Адрес</strong>
-                  <p>{placeAddress(selected)}</p>
-                </div>
-              </div>
-              <div className="detail-row">
-                <span className="detail-icon" aria-hidden="true">☉</span>
-                <div>
-                  <strong>Описание</strong>
-                  <p>Подходит для маршрута Travel Passport Armenia. Сохраните точку, откройте маршрут и отметьте посещение на месте.</p>
-                </div>
-              </div>
-              <div className="detail-row">
-                <span className="detail-icon" aria-hidden="true">◇</span>
-                <div>
-                  <strong>Что рядом</strong>
-                  <p>Панорамные виды, локальные кафе, сувенирные точки и короткие прогулочные маршруты.</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="qa-section">
-              <h3>Полезно знать</h3>
-              {[
-                ["♡", "Какая атмосфера?", "Спокойная прогулочная точка с красивыми видами и хорошим ритмом для первого знакомства."],
-                ["☾", "Сколько времени заложить?", "Обычно хватает 40-90 минут, но рядом легко добавить кафе или короткую прогулку."],
-                ["☼", "Когда лучше приехать?", "Лучше приезжать утром или ближе к закату, когда свет мягче и меньше суеты."],
-                ["⇢", "Как добраться?", "Откройте маршрут в Google Maps из карточки и выберите пеший, авто или общественный транспорт."],
-              ].map(([icon, title, text]) => (
-                <details className="qa-item" key={title}>
-                  <summary>
-                    <span className="qa-icon" aria-hidden="true">{icon}</span>
-                    <strong>{title}</strong>
-                    <span className="qa-chevron" aria-hidden="true">›</span>
-                  </summary>
-                  <p>{text}</p>
-                </details>
-              ))}
-            </div>
-          </div>
-        </section>
-      ) : null}
-    </main>
-  );
+    {selected ? <section className={`place-panel ${placePanelClosing ? "is-closing" : "is-opening"}`} aria-live="polite" aria-hidden={placePanelClosing || undefined}>
+      <div className="panel-photo-wrap" role="button" tabIndex={0} onClick={() => { trackAnalytics("gallery_open", { placeId: selected.id, language }); setGalleryIndex(0); setDetailMode("gallery"); }} onKeyDown={(event) => { if (event.key === "Enter") { trackAnalytics("gallery_open", { placeId: selected.id, language }); setGalleryIndex(0); setDetailMode("gallery"); } }}>
+        <img className="panel-photo-blur" src={placePhotos(selected)[0].url} alt="" aria-hidden="true" />
+        <img className="panel-photo" src={placePhotos(selected)[0].url} alt={selected.title} />
+        <button className="panel-close" type="button" onClick={(event) => { event.stopPropagation(); closePlacePanel(); }} aria-label="Закрыть карточку">×</button>
+        <button className={`panel-favorite ${favoriteIds.includes(selected.id) ? "active" : ""}`} type="button" onClick={(event) => { event.stopPropagation(); toggleFavorite(selected); }} aria-label="Добавить в избранное">{favoriteIds.includes(selected.id) ? "♥" : "♡"}</button>
+        <span className="panel-photo-hint">Нажмите, чтобы открыть галерею</span>
+      </div>
+      <div className="panel-content">
+        <div className="panel-kicker"><span className="flag-dot">🇦🇲</span><span>{selected.region}</span></div>
+        <h2>{selected.title}</h2>
+        <p className="panel-subtitle">{categoryLabel(language, selected.category)}</p>
+        <div className="panel-actions" aria-label="Действия с местом">
+          <button className="primary-action" type="button" onClick={() => chooseDestination(selected)}><span aria-hidden="true">➜</span>{t(language, "buildRoute")}</button>
+          <button className={`soft-action favorite-action ${favoriteIds.includes(selected.id) ? "active" : ""}`} type="button" onClick={() => toggleFavorite(selected)}><span aria-hidden="true">{favoriteIds.includes(selected.id) ? "♥" : "♡"}</span>{favoriteIds.includes(selected.id) ? "В избранном" : "В избранное"}</button>
+        </div>
+        <p className="panel-description">{selected.description}</p>
+        <div className="quick-grid">
+          <div className="quick-item"><span className="quick-icon" aria-hidden="true">◷</span><small>{t(language, "works")}</small><strong>{placeHours(selected, language)}</strong></div>
+          <div className="quick-item"><span className="quick-icon" aria-hidden="true">◎</span><small>{t(language, "bestTime")}</small><strong>{placeBestTime(selected, language)}</strong></div>
+        </div>
+        <div className={`photo-strip ${panelGalleryPhotos.length > 2 ? "is-scrollable" : ""}`} aria-label="Фотографии места">
+          {panelGalleryPhotos.map((photo, index) => <button className="photo-card" type="button" key={`${photo.url}-${index}`} onClick={() => { trackAnalytics("gallery_open", { placeId: selected.id, language }); setGalleryIndex(index); setDetailMode("gallery"); }}><span className={index % 2 === 0 ? "photo-label hot" : "photo-label dark"}>{photo.label}</span><img src={photo.url} alt={photo.label} /><span className="photo-arrow" aria-hidden="true">›</span></button>)}
+        </div>
+        <div className="insight-grid">
+          <button className="insight-item" type="button" onClick={() => setDetailMode("feature")}><span className="insight-icon bars" aria-hidden="true">▁▃▅▇</span><small>{t(language, "popularity")}</small><strong>{t(language, "oftenVisited")}</strong></button>
+          <button className="insight-item" type="button" onClick={() => setDetailMode("feature")}><span className="insight-icon sun" aria-hidden="true">☼</span><small>{t(language, "averageWeather")}</small><strong>24°C {t(language, "summer")}</strong></button>
+        </div>
+        {selected.videoUrl ? <button className="panel-video-card" type="button" onClick={() => { trackAnalytics("video_open", { placeId: selected.id, language }); setDetailMode("video"); }}><span className="video-play" aria-hidden="true">▶</span><span className="video-copy"><strong>Смотреть видео</strong><small>Видео о месте</small></span><span className="video-arrow" aria-hidden="true">›</span></button> : null}
+        <div className="detail-list">
+          <div className="detail-row"><span className="detail-icon" aria-hidden="true">⌖</span><div><strong>{t(language, "address")}</strong><p>{selected.address || `${selected.title}, ${selected.region}, Armenia`}</p></div></div>
+          <div className="detail-row"><span className="detail-icon" aria-hidden="true">☉</span><div><strong>{t(language, "description")}</strong><p>{selected.routeDescription || t(language, "routeDescription")}</p></div></div>
+          <div className="detail-row"><span className="detail-icon" aria-hidden="true">◇</span><div><strong>{t(language, "nearby")}</strong><p>{selected.nearby || t(language, "nearbyDescription")}</p></div></div>
+          {selected.price ? <div className="detail-row"><span className="detail-icon" aria-hidden="true">֏</span><div><strong>Стоимость</strong><p>{selected.price}</p></div></div> : null}
+          {selected.accessibility ? <div className="detail-row"><span className="detail-icon" aria-hidden="true">♿</span><div><strong>Доступность</strong><p>{selected.accessibility}</p></div></div> : null}
+          {selected.website || selected.phone ? <div className="detail-row"><span className="detail-icon" aria-hidden="true">↗</span><div><strong>Контакты</strong><p>{selected.phone ? <a href={`tel:${selected.phone}`}>{selected.phone}</a> : null}{selected.phone && selected.website ? " · " : null}{selected.website ? <a href={selected.website} target="_blank" rel="noreferrer">Официальный сайт</a> : null}</p></div></div> : null}
+        </div>
+        <div className="qa-section">
+          <h3>{t(language, "useful")}</h3>
+          {[
+            ["♡", t(language, "atmosphere"), selected.atmosphere || t(language, "atmosphereText")],
+            ["☾", t(language, "timeToSpend"), selected.timeToSpend || t(language, "timeToSpendText")],
+            ["☼", t(language, "whenVisit"), selected.whenVisit || t(language, "whenVisitText")],
+            ["⇢", t(language, "howToGet"), selected.howToGet || t(language, "howToGetText")],
+          ].map(([icon, title, text]) => <details className="qa-item" key={title}><summary><span className="qa-icon" aria-hidden="true">{icon}</span><strong>{title}</strong><span className="qa-chevron" aria-hidden="true">›</span></summary><p>{text}</p></details>)}
+        </div>
+      </div>
+    </section> : null}
+    {selected && detailMode ? <section className={`place-detail-modal ${detailMode === "gallery" ? "gallery-lightbox" : ""}`} role="dialog" aria-modal="true" aria-label={detailMode === "gallery" ? "Просмотр фотографии" : "Подробная информация"}>
+      <button className="detail-close" type="button" onClick={() => setDetailMode(null)} aria-label={detailMode === "gallery" ? "Закрыть фотографию" : "Закрыть подробности"}>×</button>
+      {detailMode === "gallery" ? <div className="detail-gallery"><img src={selectedPhotos[galleryIndex % selectedPhotos.length].url} alt={selectedPhotos[galleryIndex % selectedPhotos.length].label} />{selectedPhotos.length > 1 ? <><button type="button" className="gallery-prev" onClick={() => setGalleryIndex((index) => (index - 1 + selectedPhotos.length) % selectedPhotos.length)} aria-label="Предыдущее фото">‹</button><button type="button" className="gallery-next" onClick={() => setGalleryIndex((index) => (index + 1) % selectedPhotos.length)} aria-label="Следующее фото">›</button></> : null}</div> : null}
+      {detailMode === "video" && selected.videoUrl ? <div className="detail-feature video-detail"><div className="video-player">{selected.videoUrl.includes("youtube.com") || selected.videoUrl.includes("youtu.be") ? <iframe src={selected.videoUrl.replace("watch?v=", "embed/").replace("youtu.be/", "youtube.com/embed/")} title={`Видео: ${selected.title}`} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen /> : <video src={selected.videoUrl} controls playsInline />}</div><div className="detail-copy"><span className="route-kicker">Travel Passport Armenia</span><h2>{selected.title}</h2><p>{selected.description}</p></div></div> : null}
+      {detailMode === "feature" ? <div className="detail-feature"><div className="feature-art"><span>✦</span><strong>{selected.title}</strong><small>Место, которое хочется добавить в маршрут</small></div><div className="detail-copy"><span className="route-kicker">Travel Passport Armenia</span><h2>Больше, чем точка на карте</h2><p>{selected.description} Здесь можно рассказать о семейных активностях, религиозных артефактах, сезонных событиях и том, какой штамп поставить в паспорте.</p><div className="passport-promo"><div className="passport-cover">ARMENIA<br /><b>TRAVEL<br />PASSPORT</b><span>✦</span></div><div><strong>Соберите свою историю</strong><p>Посетите место, поставьте штамп и сохраните воспоминание в паспорте.</p></div></div></div></div> : null}
+    </section> : null}
+    {debugEnabled ? <NavigationDebugPanel snapshot={debugSnapshot} state={state} onSimulate={simulate} onSpeedMultiplier={(value) => { simulationSpeedRef.current = value; }} /> : null}
+  </main>;
 }

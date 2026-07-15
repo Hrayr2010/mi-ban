@@ -1,119 +1,60 @@
-# vinext-starter
+# Travel Passport Armenia — локальная версия
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+Проект работает локально на React + PHP. Данные достопримечательностей хранятся в `local-data/places.json`, загруженные фотографии и видео — в `local-data/uploads/`.
 
-## Prerequisites
+Контент точек не хранится в `localStorage`: админ-панель считает изменение сохранённым только после успешной записи PHP в `local-data/places.json`. Отдельная анонимная аналитика хранится в `local-data/analytics.json`; блокировка файла защищает счётчики от потери данных при одновременных запросах.
 
-- Node.js `>=22.13.0`
+## Запуск
 
-## Quick Start
+Требуются Node.js 20+ и PHP 8.1+.
 
 ```bash
 npm install
-npm run dev
-npm run build
+npm run local
 ```
 
-## cPanel Upload
+После запуска:
 
-Run:
+- карта: `http://127.0.0.1:8080/`
+- админ-панель: `http://127.0.0.1:8080/admin`
+- точка на карте: `http://127.0.0.1:8080/p/republic-square`
+
+Маршрут `/p/{slug}` не открывает отдельную страницу: загружается карта и автоматически раскрывается левая панель выбранной точки.
+
+## Локальное хранение
+
+- PHP API: `public/api/index.php`
+- JSON: `local-data/places.json`
+- медиа: `local-data/uploads/`
+- размер одного загружаемого файла: до 128 МБ
+
+Изменения из админ-панели сначала отображаются в интерфейсе, затем атомарно записываются PHP-сервером в JSON. Переносы строк, русский, английский, армянский, кавычки, эмодзи и Unicode сохраняются без преобразования.
+
+Никакой автоматической публикации или подключения к внешнему хостингу в проекте нет.
+
+## Готовая загрузка на cPanel / Apache
+
+Перед сборкой укажите Mapbox-токен в `.env`:
+
+```dotenv
+NEXT_PUBLIC_MAPBOX_TOKEN=ваш_токен
+```
+
+Создайте готовый архив:
 
 ```bash
-npm run build
+npm install
+npm run package:cpanel
 ```
 
-Upload the contents of `cpanel-dist/` to `public_html` in cPanel. The folder
-contains the ready static site: `index.html`, `assets/`, icons, and other public
-files.
+Загрузите `cpanel-dist.zip` в корень домена (обычно `public_html`) и распакуйте **его содержимое прямо в корень**. После распаковки рядом должны лежать `.htaccess`, `index.php`, папки `assets`, `api` и `local-data`. Node.js на хостинге не нужен; требуются Apache с `mod_rewrite` и PHP 8.1+.
 
-Make sure `.env` contains:
+Правила Apache отправляют `/admin`, `/p/{slug}` и прочие клиентские URL в React без 404, отдельно маршрутизируют `/api/*`, включают сжатие и длительный кеш для статических файлов. Папка `local-data` закрыта от прямого веб-доступа. Для сохранения из админ-панели PHP должен иметь право записи в `local-data` (обычно права `755` для папки достаточно; на некоторых хостингах потребуется `775`).
 
-```bash
-NEXT_PUBLIC_MAPBOX_TOKEN=your_mapbox_token
-```
+Быстрая проверка после загрузки:
 
-The cPanel build reads this value during `npm run build`.
+- `/api/health` возвращает JSON с `"ok":true`;
+- `/admin` открывает редактор;
+- `/p/republic-square` открывается напрямую и после обновления страницы без 404.
 
-This starter does not use `wrangler.jsonc`.
-
-## Included Shape
-
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
-```
-
-## Optional Dispatch-Owned ChatGPT Sign-In
-
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
-
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Useful Commands
-
-- `npm run dev`: start local development
-- `npm run build`: create the static cPanel upload in `cpanel-dist/`
-- `npm run build:vinext`: verify the vinext/Cloudflare build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+Если сохранение в админ-панели не работает, откройте `/api/health`. Поля `directoryWritable`, `placesWritable` и `analyticsWritable` должны быть `true`. На cPanel установите папке `local-data` права `775`, а файлам `places.json` и `analytics.json` — `664`. Сохранение точек использует `POST`, поскольку некоторые shared-хостинги и ModSecurity блокируют запросы `PUT`.

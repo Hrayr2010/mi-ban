@@ -1,0 +1,20 @@
+{
+    "totals": {
+        "mapViews": 0,
+        "uniqueSessions": 0,
+        "placeOpens": 0,
+        "routeClicks": 0,
+        "mapDurationTotal": 0,
+        "mapDurationCount": 0,
+        "placeDurationTotal": 0,
+        "placeDurationCount": 0
+    },
+    "places": {},
+    "sources": {},
+    "countries": {},
+    "devices": {},
+    "days": {},
+    "sessions": {},
+    "placeSessions": {},
+    "updatedAt": "1970-01-01T00:00:00+00:00"
+}

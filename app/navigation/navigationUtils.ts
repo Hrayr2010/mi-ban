@@ -12,22 +12,27 @@ export function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
-export function formatDuration(seconds: number) {
+import type { NavigationLanguage } from "./types";
+
+export function formatDuration(seconds: number, language: NavigationLanguage = "ru") {
   const minutes = Math.max(1, Math.round(seconds / 60));
-  if (minutes < 60) return `${minutes} мин`;
+  if (minutes < 60) return language === "en" ? `${minutes} min` : language === "hy" ? `${minutes} ր` : `${minutes} мин`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
+  if (language === "en") return rest ? `${hours} hr ${rest} min` : `${hours} hr`;
+  if (language === "hy") return rest ? `${hours} ժ ${rest} ր` : `${hours} ժ`;
   return rest ? `${hours} ч ${rest} мин` : `${hours} ч`;
 }
 
-export function formatDistance(meters: number) {
-  if (meters < 1000) return `${Math.round(meters)} м`;
-  return `${(meters / 1000).toFixed(meters > 10000 ? 0 : 1)} км`;
+export function formatDistance(meters: number, language: NavigationLanguage = "ru") {
+  const units = language === "en" ? ["m", "km"] : language === "hy" ? ["մ", "կմ"] : ["м", "км"];
+  if (meters < 1000) return `${Math.round(meters)} ${units[0]}`;
+  return `${(meters / 1000).toFixed(meters > 10000 ? 0 : 1)} ${units[1]}`;
 }
 
-export function formatEta(durationSeconds: number) {
+export function formatEta(durationSeconds: number, language: NavigationLanguage = "ru") {
   const eta = new Date(Date.now() + durationSeconds * 1000);
-  return eta.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  return eta.toLocaleTimeString(language === "en" ? "en-US" : language === "hy" ? "hy-AM" : "ru-RU", { hour: "2-digit", minute: "2-digit" });
 }
 
 export function shortestAngleDelta(from: number, to: number) {

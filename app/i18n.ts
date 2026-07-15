@@ -1,0 +1,39 @@
+import type { PlaceCategory } from "./map/mapTypes";
+import type { TravelMode } from "./navigation/types";
+
+export type Language = "ru" | "en" | "hy";
+
+export const LANGUAGE_STORAGE_KEY = "passport-language";
+export const LANGUAGES: Array<{ value: Language; label: string }> = [
+  { value: "ru", label: "Русский" },
+  { value: "en", label: "English" },
+  { value: "hy", label: "Հայերեն" },
+];
+
+const text = {
+  ru: {
+    language: "Язык", favorite: "Избранное", search: "поиск", searchPlaces: "Поиск мест Армении", all: "Показать все", buy: "Где купить", stamp: "Где поставить печать", sticker: "Места на наклейках", point: "Точки",
+    route: "Маршрут", go: "В путь", close: "Закрыть", start: "Начать", mode: "Способ передвижения", origin: "Точка отправления", destination: "Пункт назначения", gps: "Моё местоположение", useGps: "Использовать GPS", time: "Время", distance: "Дистанция", variants: "Варианты маршрута", arrival: "Прибытие", remaining: "Осталось", eta: "ETA", back: "Вернуться", overview: "Обзор", compass: "Компас", finish: "Завершить", arrived: "Вы прибыли", openPlace: "Открыть место", returnMap: "Вернуться к карте", buildRoute: "Построить маршрут", waypoint: "Точка", works: "Работает", bestTime: "Лучшее время", popularity: "Популярность", oftenVisited: "Часто посещают", averageWeather: "Средняя погода", summer: "летом", address: "Адрес", description: "Описание", nearby: "Что рядом", useful: "Полезно знать", atmosphere: "Какая атмосфера?", timeToSpend: "Сколько времени заложить?", whenVisit: "Когда лучше приехать?", howToGet: "Как добраться?", closePlace: "Закрыть карточку", share: "Открыть в Google Maps", remove: "Удалить", continue: "Продолжайте движение", routeBuilding: "Строим маршрут…", noRoute: "Маршрут не найден", gpsWeak: "Слабый GPS — ждём точное измерение", rerouting: "Перестраиваем маршрут…", recommended: "Рекомендуемый", fastest: "Самый быстрый", alternative: "Альтернативный",
+    driving: "Автомобиль", walking: "Пешком", cycling: "Велосипед", today: "Сегодня", evening: "Вечером", morning: "Утром", day: "Днём", openAllDay: "Открыто круглосуточно", routeDescription: "Подходит для маршрута Travel Passport Armenia. Сохраните точку, откройте маршрут и отметьте посещение на месте.", nearbyDescription: "Панорамные виды, локальные кафе, сувенирные точки и короткие прогулочные маршруты.", atmosphereText: "Спокойная прогулочная точка с красивыми видами и хорошим ритмом для первого знакомства.", timeToSpendText: "Обычно хватает 40–90 минут, но рядом легко добавить кафе или короткую прогулку.", whenVisitText: "Лучше приезжать утром или ближе к закату, когда свет мягче и меньше суеты.", howToGetText: "Постройте маршрут прямо в приложении и выберите пеший, автомобильный или велосипедный режим.",
+  },
+  en: {
+    language: "Language", favorite: "Favorites", search: "search", searchPlaces: "Search Armenia places", all: "Show all", buy: "Where to buy", stamp: "Where to stamp", sticker: "Sticker places", point: "Points",
+    route: "Route", go: "Let's go", close: "Close", start: "Start", mode: "Travel mode", origin: "Starting point", destination: "Destination", gps: "My location", useGps: "Use GPS", time: "Time", distance: "Distance", variants: "Route options", arrival: "Arrival", remaining: "Remaining", eta: "ETA", back: "Recenter", overview: "Overview", compass: "Compass", finish: "Finish", arrived: "You have arrived", openPlace: "Open place", returnMap: "Back to map", buildRoute: "Build route", waypoint: "Stop", works: "Hours", bestTime: "Best time", popularity: "Popularity", oftenVisited: "Frequently visited", averageWeather: "Average weather", summer: "in summer", address: "Address", description: "Description", nearby: "Nearby", useful: "Good to know", atmosphere: "What is the atmosphere?", timeToSpend: "How much time?", whenVisit: "When to visit?", howToGet: "How to get there?", closePlace: "Close place card", share: "Open in Google Maps", remove: "Remove", continue: "Continue straight", routeBuilding: "Building route…", noRoute: "Route not found", gpsWeak: "Weak GPS — waiting for a precise fix", rerouting: "Rerouting…", recommended: "Recommended", fastest: "Fastest", alternative: "Alternative",
+    driving: "Car", walking: "Walking", cycling: "Cycling", today: "Today", evening: "Evening", morning: "Morning", day: "Daytime", openAllDay: "Open all day", routeDescription: "A Travel Passport Armenia stop. Save this place, build a route and mark it when you arrive.", nearbyDescription: "Panoramic views, local cafés, souvenir shops and short walking routes.", atmosphereText: "A calm walking spot with beautiful views and an easy pace for a first visit.", timeToSpendText: "40–90 minutes is usually enough, with cafés and short walks nearby.", whenVisitText: "Visit in the morning or near sunset for softer light and less crowds.", howToGetText: "Build a route in the app and choose walking, car or cycling mode.",
+  },
+  hy: {
+    language: "Լեզու", favorite: "Ընտրվածներ", search: "որոնում", searchPlaces: "Որոնել Հայաստանի վայրերը", all: "Ցուցադրել բոլորը", buy: "Որտեղ գնել", stamp: "Որտեղ դրոշմել", sticker: "Կպչուն պիտակների վայրեր", point: "Կետեր",
+    route: "Երթուղի", go: "Ճանապարհ ընկնել", close: "Փակել", start: "Սկսել", mode: "Տեղաշարժի եղանակ", origin: "Մեկնարկային կետ", destination: "Նպատակակետ", gps: "Իմ տեղադրությունը", useGps: "Օգտագործել GPS", time: "Ժամանակ", distance: "Հեռավորություն", variants: "Երթուղու տարբերակներ", arrival: "Ժամանում", remaining: "Մնացել է", eta: "Ժամանում", back: "Վերակենտրոնացնել", overview: "Տեսություն", compass: "Կողմնացույց", finish: "Ավարտել", arrived: "Դուք հասել եք", openPlace: "Բացել վայրը", returnMap: "Վերադառնալ քարտեզ", buildRoute: "Կառուցել երթուղի", waypoint: "Կանգառ", works: "Աշխատանքային ժամեր", bestTime: "Լավագույն ժամանակ", popularity: "Հանրաճանաչություն", oftenVisited: "Հաճախ այցելվող", averageWeather: "Միջին եղանակ", summer: "ամռանը", address: "Հասցե", description: "Նկարագրություն", nearby: "Մոտակայքում", useful: "Օգտակար է իմանալ", atmosphere: "Ինչպիսի՞ մթնոլորտ է", timeToSpend: "Որքա՞ն ժամանակ հատկացնել", whenVisit: "Ե՞րբ այցելել", howToGet: "Ինչպե՞ս հասնել", closePlace: "Փակել վայրի քարտը", share: "Բացել Google Maps-ում", remove: "Հեռացնել", continue: "Շարունակեք ուղիղ", routeBuilding: "Երթուղին կառուցվում է…", noRoute: "Երթուղին չի գտնվել", gpsWeak: "GPS ազդանշանը թույլ է — սպասում ենք ճշգրիտ տվյալների", rerouting: "Երթուղու վերակառուցում…", recommended: "Առաջարկվող", fastest: "Ամենաարագ", alternative: "Այլընտրանքային",
+    driving: "Մեքենա", walking: "Ոտքով", cycling: "Հեծանիվով", today: "Այսօր", evening: "Երեկոյան", morning: "Առավոտյան", day: "Ցերեկը", openAllDay: "Բաց է ամբողջ օրը", routeDescription: "Travel Passport Armenia-ի վայր։ Պահպանեք կետը, կառուցեք երթուղի և նշեք այն այցելելուց հետո։", nearbyDescription: "Տեսարաններ, տեղական սրճարաններ, հուշանվերների կետեր և կարճ զբոսուղիներ։", atmosphereText: "Հանգիստ զբոսանքի վայր՝ գեղեցիկ տեսարաններով և հարմարավետ ռիթմով։", timeToSpendText: "Սովորաբար բավական է 40–90 րոպեն, իսկ մոտակայքում կան սրճարաններ և զբոսուղիներ։", whenVisitText: "Այցելեք առավոտյան կամ մայրամուտին՝ մեղմ լույսի և քիչ մարդկանց համար։", howToGetText: "Կառուցեք երթուղին հավելվածում և ընտրեք քայլելու, մեքենայի կամ հեծանիվի եղանակը։",
+  },
+} as const;
+
+export type TranslationKey = keyof typeof text.ru;
+export function t(language: Language, key: TranslationKey) { return text[language][key]; }
+export function modeLabel(language: Language, mode: TravelMode) { return t(language, mode); }
+export function categoryLabel(language: Language, category: PlaceCategory) { return category === "favorites" ? t(language, "favorite") : t(language, category); }
+export function readLanguage(): Language {
+  if (typeof window === "undefined") return "ru";
+  const value = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  return value === "en" || value === "hy" || value === "ru" ? value : "ru";
+}

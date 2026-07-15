@@ -1,0 +1,404 @@
+[
+    {
+        "id": 1,
+        "slug": "cascade-complex",
+        "title": "Каскад",
+        "region": "Ереван",
+        "category": "sticker",
+        "coordinates": [
+            44.5151,
+            40.1904
+        ],
+        "description": "Один из самых узнаваемых видов Еревана, музей под открытым небом и вечерняя точка для прогулки.",
+        "badge": "YVN",
+        "published": true,
+        "photos": [],
+        "translations": {
+            "ru": {
+                "title": "Каскад",
+                "region": "Ереван",
+                "description": "Один из самых узнаваемых видов Еревана, музей под открытым небом и вечерняя точка для прогулки."
+            },
+            "en": {
+                "title": "Cascade Complex",
+                "region": "Yerevan"
+            },
+            "hy": {
+                "title": "Կասկադ համալիր",
+                "region": "Երևան"
+            }
+        },
+        "updatedAt": "2026-07-14T21:59:53.783Z"
+    },
+    {
+        "id": 2,
+        "slug": "republic-square",
+        "title": "Republic Square",
+        "region": "Yerevan",
+        "category": "buy",
+        "coordinates": [
+            44.5126,
+            40.1772
+        ],
+        "description": "Центральная площадь столицы и удобная стартовая точка маршрута по городу.",
+        "badge": "18",
+        "published": true,
+        "photos": [
+            {
+                "url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQC3nz18J1tWYKq2r7ubqLmCdamctUodgcLcPj0cKryfA&s=10",
+                "label": "Republic Square vibes"
+            },
+            {
+                "url": "https://cdn.create.vista.com/api/media/small/246870638/stock-photo-light-show-national-art-gallery-armenia-museum-history-yerevan",
+                "label": "Evening fountains"
+            },
+            {
+                "url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTkimhcEDd7-YVvII0FID7WY5DS5VjdxQt1lZgR2tjayTx-O5TaVdkS7fVz&s=10",
+                "label": "Pink stone mood"
+            }
+        ],
+        "translations": {
+            "ru": {
+                "title": "Площадь Республики",
+                "region": "Ереван",
+                "description": "Центральная площадь столицы и удобная стартовая точка маршрута по городу."
+            },
+            "en": {
+                "title": "Republic Square",
+                "region": "Yerevan"
+            },
+            "hy": {
+                "title": "Հանրապետության հրապարակ",
+                "region": "Երևան"
+            }
+        }
+    },
+    {
+        "id": 3,
+        "slug": "matenadaran",
+        "title": "Matenadaran",
+        "region": "Yerevan",
+        "category": "stamp",
+        "coordinates": [
+            44.5206,
+            40.1921
+        ],
+        "description": "Институт древних рукописей и одна из главных культурных остановок армянского паспорта.",
+        "badge": "3",
+        "published": true,
+        "photos": [
+            {
+                "url": "https://matenadaran.am/wp-content/uploads/2020/09/Building.jpg",
+                "label": "Matenadaran"
+            },
+            {
+                "url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSbMHPbRvNrSVamJgpqPNez9oQSIgAriggNd8OhP8B9PG269hXgEZIyhJu4&s=10",
+                "label": "Evening view"
+            },
+            {
+                "url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRybzTQjKWbqUVXw8r_OSRhg65oVlpNFeVL3hQrTjTTRQf3nhnZiHxvUYLv&s=10",
+                "label": "Museum mood"
+            }
+        ],
+        "translations": {
+            "ru": {
+                "title": "Матенадаран",
+                "region": "Ереван",
+                "description": "Институт древних рукописей и одна из главных культурных остановок армянского паспорта."
+            },
+            "en": {
+                "title": "Matenadaran",
+                "region": "Yerevan"
+            },
+            "hy": {
+                "title": "Մատենադարան",
+                "region": "Երևան"
+            }
+        }
+    },
+    {
+        "id": 4,
+        "slug": "garni-temple",
+        "title": "Garni Temple",
+        "region": "Kotayk",
+        "category": "sticker",
+        "coordinates": [
+            44.7296,
+            40.1123
+        ],
+        "description": "Античный храм с видом на ущелье Азат и базальтовые скалы.",
+        "badge": "4",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 5,
+        "slug": "geghard-monastery",
+        "title": "Geghard Monastery",
+        "region": "Kotayk",
+        "category": "stamp",
+        "coordinates": [
+            44.8186,
+            40.1406
+        ],
+        "description": "Скальный монастырь ЮНЕСКО, одно из самых сильных мест рядом с Ереваном.",
+        "badge": "5",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 6,
+        "slug": "lake-sevan",
+        "title": "Lake Sevan",
+        "region": "Gegharkunik",
+        "category": "sticker",
+        "coordinates": [
+            44.9539,
+            40.5642
+        ],
+        "description": "Высокогорное озеро, монастырь Севанаванк и панорамные точки вдоль берега.",
+        "badge": "9",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 7,
+        "slug": "dilijan-old-town",
+        "title": "Dilijan Old Town",
+        "region": "Tavush",
+        "category": "buy",
+        "coordinates": [
+            44.8637,
+            40.741
+        ],
+        "description": "Зеленый город с мастерскими, деревянными балконами и спокойным северным настроением.",
+        "badge": "6",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 8,
+        "slug": "haghartsin-monastery",
+        "title": "Haghartsin Monastery",
+        "region": "Tavush",
+        "category": "stamp",
+        "coordinates": [
+            44.8902,
+            40.8026
+        ],
+        "description": "Лесной монастырский комплекс недалеко от Дилижана.",
+        "badge": "2",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 9,
+        "slug": "gyumri-vardanants-square",
+        "title": "Gyumri Vardanants Square",
+        "region": "Shirak",
+        "category": "buy",
+        "coordinates": [
+            43.8472,
+            40.7856
+        ],
+        "description": "Исторический центр Гюмри с черным туфом, музеями и ремесленными лавками.",
+        "badge": "11",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 10,
+        "slug": "marmashen-monastery",
+        "title": "Marmashen Monastery",
+        "region": "Shirak",
+        "category": "sticker",
+        "coordinates": [
+            43.7558,
+            40.842
+        ],
+        "description": "Монастырь X века на берегу Ахуряна, близко к Гюмри.",
+        "badge": "3",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 11,
+        "slug": "amberd-fortress",
+        "title": "Amberd Fortress",
+        "region": "Aragatsotn",
+        "category": "sticker",
+        "coordinates": [
+            44.226,
+            40.3898
+        ],
+        "description": "Средневековая крепость на склонах Арагаца с видом на горные плато.",
+        "badge": "4",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 12,
+        "slug": "khor-virap",
+        "title": "Khor Virap",
+        "region": "Ararat",
+        "category": "stamp",
+        "coordinates": [
+            44.5765,
+            39.878
+        ],
+        "description": "Классический вид на Арарат и одна из главных святынь Армении.",
+        "badge": "5",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 13,
+        "slug": "areni-wine-village",
+        "title": "Areni Wine Village",
+        "region": "Vayots Dzor",
+        "category": "buy",
+        "coordinates": [
+            45.1793,
+            39.7182
+        ],
+        "description": "Винный маршрут, пещера Арени-1 и дегустации локальных сортов.",
+        "badge": "6",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 14,
+        "slug": "noravank-monastery",
+        "title": "Noravank Monastery",
+        "region": "Vayots Dzor",
+        "category": "sticker",
+        "coordinates": [
+            45.2333,
+            39.6847
+        ],
+        "description": "Красные скалы, узкое ущелье и один из самых фотогеничных монастырей страны.",
+        "badge": "7",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 15,
+        "slug": "tatev-monastery",
+        "title": "Tatev Monastery",
+        "region": "Syunik",
+        "category": "stamp",
+        "coordinates": [
+            46.2497,
+            39.3793
+        ],
+        "description": "Монастырь над Воротанским ущельем и канатная дорога Wings of Tatev.",
+        "badge": "16",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 16,
+        "slug": "khndzoresk-swinging-bridge",
+        "title": "Khndzoresk Swinging Bridge",
+        "region": "Syunik",
+        "category": "sticker",
+        "coordinates": [
+            46.4335,
+            39.5041
+        ],
+        "description": "Пещерное поселение и подвесной мост среди скал.",
+        "badge": "2",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 17,
+        "slug": "jermuk-waterfall",
+        "title": "Jermuk Waterfall",
+        "region": "Vayots Dzor",
+        "category": "stamp",
+        "coordinates": [
+            45.6723,
+            39.8416
+        ],
+        "description": "Курортный город, минеральная вода и водопад в ущелье.",
+        "badge": "3",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 18,
+        "slug": "etchmiadzin-cathedral",
+        "title": "Etchmiadzin Cathedral",
+        "region": "Armavir",
+        "category": "stamp",
+        "coordinates": [
+            44.2911,
+            40.1618
+        ],
+        "description": "Духовный центр Армянской Апостольской церкви и объект ЮНЕСКО.",
+        "badge": "8",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 19,
+        "slug": "sardarapat-memorial",
+        "title": "Sardarapat Memorial",
+        "region": "Armavir",
+        "category": "sticker",
+        "coordinates": [
+            44.0095,
+            40.0896
+        ],
+        "description": "Мемориальный комплекс и музей армянской этнографии.",
+        "badge": "3",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 20,
+        "slug": "vanadzor-city-center",
+        "title": "Vanadzor City Center",
+        "region": "Lori",
+        "category": "buy",
+        "coordinates": [
+            44.4939,
+            40.8128
+        ],
+        "description": "Северный городской узел между Дилижаном, Лори и грузинским направлением.",
+        "badge": "5",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 21,
+        "slug": "sanahin-monastery",
+        "title": "Sanahin Monastery",
+        "region": "Lori",
+        "category": "stamp",
+        "coordinates": [
+            44.7092,
+            41.0874
+        ],
+        "description": "Средневековый монастырский комплекс ЮНЕСКО рядом с Алаверди.",
+        "badge": "4",
+        "published": true,
+        "photos": []
+    },
+    {
+        "id": 22,
+        "slug": "haghpat-monastery",
+        "title": "Haghpat Monastery",
+        "region": "Lori",
+        "category": "sticker",
+        "coordinates": [
+            44.7111,
+            41.0937
+        ],
+        "description": "Монастырь на плато с видом на ущелье Дебеда.",
+        "badge": "2",
+        "published": true,
+        "photos": []
+    }
+]

@@ -1,45 +1,40 @@
 {
-  "name": "site-creator-vinext-starter",
+  "name": "travel-passport-armenia-local",
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
-    "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
+    "dev": "vite --config vite.cpanel.config.ts",
     "build": "vite build --config vite.cpanel.config.ts",
-    "build:cpanel": "vite build --config vite.cpanel.config.ts",
-    "build:vinext": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build",
-    "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
-    "test": "npm run build:vinext && node --test tests/rendered-html.test.mjs && tsx --test tests/navigation.test.ts",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "package:cpanel": "npm run build && node scripts/package-cpanel.mjs",
+    "local": "npm run build && php -d upload_max_filesize=128M -d post_max_size=140M -d memory_limit=256M -S 127.0.0.1:8080 -t cpanel-dist cpanel-dist/router.php",
+    "local:php": "php -d upload_max_filesize=128M -d post_max_size=140M -d memory_limit=256M -S 127.0.0.1:8080 -t cpanel-dist cpanel-dist/router.php",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && node --import tsx --test tests/navigation.test.ts",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern cpanel-dist --ignore-pattern .next --ignore-pattern .vinext",
+    "start": "npm run local"
   },
   "dependencies": {
     "@rolldown/binding-darwin-arm64": "^1.0.1",
-    "drizzle-orm": "0.45.2",
     "lightningcss-darwin-arm64": "^1.31.1",
-    "next": "16.2.6",
+    "mapbox-gl": "^3.26.0",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
-    "@tailwindcss/postcss": "4.2.1",
+    "@eslint/js": "9.39.4",
+    "@types/geojson": "^7946.0.16",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
-    "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
-    "react-server-dom-webpack": "19.2.6",
-    "tailwindcss": "4.2.1",
+    "tsx": "4.20.6",
     "typescript": "5.9.3",
-    "vinext": "0.0.50",
-    "vite": "8.0.13",
-    "wrangler": "4.92.0"
+    "typescript-eslint": "8.59.3",
+    "vite": "8.0.13"
   },
   "type": "module"
 }

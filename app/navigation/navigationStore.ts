@@ -15,8 +15,10 @@ export type NavigationAction =
   | { type: "SET_ORIGIN"; origin: RouteWaypoint | null }
   | { type: "SET_TRAVEL_MODE"; mode: TravelMode }
   | { type: "REQUEST_LOCATION" }
-  | { type: "LOCATION_UPDATED"; location: UserLocation; isGpsWeak?: boolean }
-  | { type: "LOCATION_ERROR"; error: NavigationError }
+  | { type: "LOCATION_UPDATED"; rawLocation?: UserLocation; location: UserLocation; isGpsWeak?: boolean }
+  | { type: "LOCATION_ERROR"; error: NavigationError; fatal?: boolean }
+  | { type: "SET_TRANSIENT_MESSAGE"; message: string | null }
+  | { type: "CLEAR_TRANSIENT_MESSAGE" }
   | { type: "BUILD_ROUTE_START"; requestId: number }
   | { type: "BUILD_ROUTE_SUCCESS"; requestId: number; routes: NavigationRoute[] }
   | { type: "BUILD_ROUTE_ERROR"; requestId: number; error: NavigationError }
@@ -39,12 +41,14 @@ export const initialNavigationState: NavigationState = {
   origin: null,
   waypoints: [],
   travelMode: "walking",
+  rawLocation: null,
   userLocation: null,
   stableHeading: null,
   routes: [],
   selectedRouteIndex: 0,
   progress: null,
   error: null,
+  transientMessage: null,
   isGpsWeak: false,
   sessionId: 0,
   requestId: 0,
@@ -79,25 +83,33 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
     case "LOCATION_UPDATED":
       return {
         ...state,
+        rawLocation: action.rawLocation || action.location,
         userLocation: action.location,
         stableHeading: action.location.heading,
         isGpsWeak: Boolean(action.isGpsWeak),
-        error: action.isGpsWeak ? { code: "weak-gps", message: "Слишком низкая точность GPS" } : state.error,
+        error: action.isGpsWeak ? state.error : null,
+        transientMessage: action.isGpsWeak ? "Слабый GPS — ждём точное измерение" : null,
       };
     case "LOCATION_ERROR":
-      return { ...state, status: "error", error: action.error };
+      return action.fatal
+        ? { ...state, status: "error", error: action.error }
+        : { ...state, transientMessage: action.error.message };
+    case "CLEAR_TRANSIENT_MESSAGE":
+      return { ...state, transientMessage: null };
+    case "SET_TRANSIENT_MESSAGE":
+      return { ...state, transientMessage: action.message };
     case "BUILD_ROUTE_START":
-      return { ...state, status: "building-route", requestId: action.requestId, routes: [], progress: null, error: null };
+      return { ...state, status: "building-route", requestId: action.requestId, progress: null, error: null };
     case "BUILD_ROUTE_SUCCESS":
       if (action.requestId !== state.requestId) return state;
       return { ...state, status: "route-preview", routes: action.routes, selectedRouteIndex: 0, progress: null, error: null };
     case "BUILD_ROUTE_ERROR":
       if (action.requestId !== state.requestId) return state;
-      return { ...state, status: "error", error: action.error, routes: [] };
+      return { ...state, status: state.routes.length ? "route-preview" : "error", error: action.error };
     case "SELECT_ROUTE":
       return { ...state, selectedRouteIndex: Math.min(Math.max(action.index, 0), Math.max(state.routes.length - 1, 0)), progress: null };
     case "START_NAVIGATION":
-      return { ...state, status: "navigating", cameraMode: "follow-heading", error: null, offRouteCount: 0, arrivalCount: 0 };
+      return { ...state, status: "navigating", cameraMode: "follow-user", error: null, offRouteCount: 0, arrivalCount: 0 };
     case "UPDATE_PROGRESS":
       return {
         ...state,
@@ -110,13 +122,13 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
     case "SET_WAYPOINTS":
       return { ...state, waypoints: action.waypoints };
     case "REROUTE_START":
-      return { ...state, status: "rerouting", requestId: action.requestId, lastRerouteAt: action.timestamp, error: null };
+      return { ...state, status: "rerouting", requestId: action.requestId, lastRerouteAt: action.timestamp, error: null, transientMessage: "Перестраиваем маршрут…" };
     case "REROUTE_SUCCESS":
       if (action.requestId !== state.requestId) return state;
-      return { ...state, status: "navigating", routes: action.routes, selectedRouteIndex: 0, progress: null, offRouteCount: 0, error: null };
+      return { ...state, status: "navigating", routes: action.routes, selectedRouteIndex: 0, progress: null, offRouteCount: 0, error: null, transientMessage: null };
     case "REROUTE_ERROR":
       if (action.requestId !== state.requestId) return state;
-      return { ...state, status: "navigating", error: action.error };
+      return { ...state, status: "navigating", error: null, transientMessage: action.error.message };
     case "ARRIVE":
       return { ...state, status: "arrived", cameraMode: "overview", offRouteCount: 0, arrivalCount: 0 };
     case "STOP_NAVIGATION":
@@ -135,7 +147,7 @@ export function navigationReducer(state: NavigationState, action: NavigationActi
         arrivalCount: 0,
       };
     case "RESET_NAVIGATION":
-      return { ...initialNavigationState, userLocation: state.userLocation, stableHeading: state.stableHeading };
+      return { ...initialNavigationState, rawLocation: state.rawLocation, userLocation: state.userLocation, stableHeading: state.stableHeading };
     default:
       return state;
   }
